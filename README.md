@@ -19,7 +19,7 @@ python3 main.py
 
 با BotFather ربات بسازید و توکن را در `TELEGRAM_BOT_TOKEN` قرار دهید. برای چت شخصی ابتدا ربات را Start کنید و شناسه عددی خود را در `TELEGRAM_CHAT_ID` بگذارید. برای کانال، ربات باید اجازه ارسال داشته باشد؛ شناسه کانال یا نام عمومی آن مانند `@my_storage_channel` قابل استفاده است. فایل‌ها در چت این ربات ذخیره می‌شوند؛ Saved Messages حساب شخصی با Bot API قابل استفاده نیست.
 
-`API_KEY` یک رمز تصادفی طولانی برای دسترسی به API است. همه endpointها، از جمله لینک دانلود، به هدر `Authorization: Bearer ...` نیاز دارند. برای استفاده چندکاربره مستقل باید احراز هویت کاربر و مالکیت فایل اضافه شود؛ نسخه فعلی یک فضای مشترک دارد.
+احراز هویت با نام کاربری، رمز عبور و توکن دریافتی از لاگین انجام می‌شود. ثبت‌نام جدید منتظر تأیید ادمین می‌ماند. `API_KEY` قدیمی دیگر پذیرفته نمی‌شود. همه endpointهای فایل به هدر `Authorization: Bearer ACCESS_TOKEN` نیاز دارند و فایل‌های هر کاربر فقط برای خودش قابل مشاهده و دانلود هستند؛ نام یکسان در حساب‌های مختلف مجاز است.
 
 `PUBLIC_BASE_URL` را آدرس واقعی سرویس قرار دهید. لینک ذخیره‌شده در MySQL متعلق به این سرویس است و توکن تلگرام را افشا نمی‌کند. آدرس مستقیم فایل تلگرام ذخیره نمی‌شود چون موقت است؛ هنگام هر دانلود `getFile` دوباره فراخوانی می‌شود.
 
@@ -39,7 +39,7 @@ TELEGRAM_PROXY_URL=http://127.0.0.1:8080
 
 ```bash
 curl -X POST http://localhost:8000/api/v1/objects \
-  -H 'Authorization: Bearer YOUR_API_KEY' \
+  -H 'Authorization: Bearer YOUR_ACCESS_TOKEN' \
   -F 'file=@./report.pdf' \
   -F 'prefix=documents/2026' \
   -F 'name=invoice.pdf'
@@ -53,7 +53,7 @@ curl -X POST http://localhost:8000/api/v1/objects \
 
 ```bash
 curl -X POST http://localhost:8000/api/v1/downloads \
-  -H 'Authorization: Bearer YOUR_API_KEY' \
+  -H 'Authorization: Bearer YOUR_ACCESS_TOKEN' \
   -H 'Content-Type: application/json' \
   -d '{"url":"http://localhost:8000/api/v1/objects/OBJECT_UUID/content"}' \
   -o downloaded.pdf
@@ -64,10 +64,10 @@ curl -X POST http://localhost:8000/api/v1/downloads \
 ```bash
 # فهرست فایل‌ها با فیلتر prefix و صفحه‌بندی
 curl 'http://localhost:8000/api/v1/objects?prefix=documents/&limit=100&offset=0' \
-  -H 'Authorization: Bearer YOUR_API_KEY'
+  -H 'Authorization: Bearer YOUR_ACCESS_TOKEN'
 # اطلاعات یک فایل
 curl http://localhost:8000/api/v1/objects/OBJECT_UUID \
-  -H 'Authorization: Bearer YOUR_API_KEY'
+  -H 'Authorization: Bearer YOUR_ACCESS_TOKEN'
 ```
 
 ## محدودیت‌ها و توسعه
@@ -114,3 +114,56 @@ docker compose up -d
 ```bash
 echo "$GHCR_TOKEN" | docker login ghcr.io -u alihajiali --password-stdin
 ```
+
+
+## مدیریت کاربران و لاگین
+
+در اولین راه‌اندازی نسخه جدید، این متغیرها را در `.env` یا بخش `environment` کامپوز سرور اضافه کنید:
+
+```yaml
+ADMIN_USERNAME: "admin"
+ADMIN_PASSWORD: "REPLACE_WITH_A_STRONG_PASSWORD"
+ACCESS_TOKEN_EXPIRE_MINUTES: "1440"
+```
+
+رمز ادمین و رمز کاربران باید ۱۲ تا ۱۲۸ کاراکتر باشد. نام کاربری شامل حروف انگلیسی، عدد یا underscore است و بدون حساسیت به بزرگی حروف ذخیره می‌شود. ادمین اولیه خودکار ساخته و تأیید می‌شود. `ADMIN_PASSWORD` فقط برای ساخت اولین ادمین مصرف می‌شود؛ تغییر این متغیر رمز ادمین موجود را عوض نمی‌کند و بعد از ساخت می‌توان آن را از محیط حذف کرد. حساب ادمین از API ثبت‌نام عمومی ساخته نمی‌شود.
+
+در ارتقای MySQL، جدول‌های کاربران و نشست‌ها، ستون مالک فایل و unique index ترکیبی مالک/کلید خودکار ایجاد می‌شوند. فایل‌های قبلی بدون مالک به اولین ادمین اختصاص می‌یابند؛ ID و لینکشان عوض نمی‌شود و دانلودشان به توکن همان ادمین نیاز دارد. قبل از ارتقا از دیتابیس نسخه پشتیبان بگیرید؛ کاربر MySQL برای این مرحله به مجوز `ALTER` نیاز دارد. اولین راه‌اندازی ارتقا را با یک نمونه برنامه انجام دهید. این ارتقا برای دیتابیس MySQL موجود پیاده شده است.
+
+ثبت‌نام عمومی؛ خروجی وضعیت `pending` دارد و هیچ توکنی صادر نمی‌شود:
+
+```bash
+curl -X POST https://telehost.borna-dev.ir/api/v1/auth/register \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"alice","password":"REPLACE_WITH_A_STRONG_PASSWORD"}'
+```
+
+ورود ادمین یا کاربر تأییدشده با فرم `application/x-www-form-urlencoded`:
+
+```bash
+curl -X POST https://telehost.borna-dev.ir/api/v1/auth/login \
+  --data-urlencode 'username=admin' \
+  --data-urlencode 'password=REPLACE_WITH_A_STRONG_PASSWORD'
+```
+
+پاسخ شامل `access_token`، `token_type: bearer` و `expires_in` برحسب ثانیه است. پیش‌فرض انقضا ۲۴ ساعت است. توکن یک رشته تصادفی است و فقط هش آن در دیتابیس ذخیره می‌شود؛ رمزها با Argon2 هش می‌شوند. کاربران pending، rejected و suspended امکان ورود ندارند. برای ورود در Swagger، دکمه Authorize را بزنید و username و password را وارد کنید؛ client_id و client_secret خالی می‌مانند.
+
+فهرست کاربران منتظر تأیید، فقط با توکن ادمین:
+
+```bash
+curl 'https://telehost.borna-dev.ir/api/v1/admin/users?status=pending' \
+  -H 'Authorization: Bearer ADMIN_ACCESS_TOKEN'
+```
+
+تأیید کاربر:
+
+```bash
+curl -X PATCH https://telehost.borna-dev.ir/api/v1/admin/users/USER_UUID/status \
+  -H 'Authorization: Bearer ADMIN_ACCESS_TOKEN' \
+  -H 'Content-Type: application/json' \
+  -d '{"status":"approved"}'
+```
+
+برای رد یا تعلیق، مقدار `status` را `rejected` یا `suspended` بگذارید. تغییر وضعیت، همه نشست‌های آن کاربر را حذف می‌کند؛ بعد از تأیید مجدد باید دوباره لاگین کند. این endpoint وضعیت حساب‌های ادمین را تغییر نمی‌دهد.
+
+`GET /api/v1/auth/me` مشخصات حساب واردشده را برمی‌گرداند. `POST /api/v1/auth/logout` توکن فعلی را باطل می‌کند. هر دو به Bearer token نیاز دارند. برای محدود کردن تعداد درخواست‌های ثبت‌نام و لاگین، rate limit را در reverse proxy تنظیم کنید.
