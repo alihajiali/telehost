@@ -6,6 +6,8 @@ from contextlib import asynccontextmanager
 import aiohttp
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pathlib import Path
 from tortoise import Tortoise
 
 from app.api.objects import router
@@ -37,6 +39,9 @@ def create_app(settings: Optional[Settings] = None, storage=None) -> FastAPI:
     app.include_router(auth_router)
     app.include_router(admin_router)
     app.include_router(router)
+    from app.web import router as web_router
+    app.include_router(web_router)
+    app.mount('/static', StaticFiles(directory=Path(__file__).parent / 'static'), name='static')
 
     @app.get('/health', include_in_schema=False)
     async def health():
