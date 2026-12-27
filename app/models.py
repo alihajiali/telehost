@@ -28,18 +28,8 @@ class User(models.Model):
     password_hash = fields.CharField(max_length=255)
     status = fields.CharField(max_length=16, default='pending', index=True)
     is_admin = fields.BooleanField(default=False)
+    token_version = fields.IntField(default=0)
     created_at = fields.DatetimeField(auto_now_add=True)
 
     class Meta:
         table = 'users'
-
-
-class AccessToken(models.Model):
-    id = fields.IntField(primary_key=True)
-    digest = fields.CharField(max_length=64, unique=True)
-    user = fields.ForeignKeyField('models.User', related_name='tokens', on_delete=fields.CASCADE)
-    expires_at = fields.DatetimeField(index=True)
-    created_at = fields.DatetimeField(auto_now_add=True)
-
-    class Meta:
-        table = 'access_tokens'

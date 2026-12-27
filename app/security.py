@@ -1,18 +1,20 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+from uuid import UUID
 
-from fastapi import Depends, HTTPException
-from fastapi.security import OAuth2PasswordBearer
+import jwt
+from fastapi import Depends, HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pwdlib import PasswordHash
 
-from app.models import AccessToken, User
+from app.models import User
 
 password_hash = PasswordHash.recommended()
 dummy_hash = password_hash.hash('telehost-dummy-password')
-oauth2 = OAuth2PasswordBearer(tokenUrl='api/v1/auth/login')
+bearer = HTTPBearer(auto_error=False, bearerFormat='JWT')
 hash_slots = asyncio.Semaphore(4)
 
 
@@ -26,16 +28,40 @@ async def verify_password(password: str, encoded: str) -> bool:
         return await asyncio.to_thread(password_hash.verify, password, encoded)
 
 
-def token_hash(token: str) -> str:
-    return hashlib.sha256(token.encode()).hexdigest()
+def create_access_token(user: User, settings) -> str:
+    now = datetime.now(timezone.utc)
+    return jwt.encode({
+        'sub': str(user.id),
+        'iat': now,
+        'exp': now + timedelta(minutes=settings.access_token_expire_minutes),
+        'iss': 'telehost',
+        'aud': 'telehost-api',
+        'ver': user.token_version,
+    }, settings.jwt_secret_key.get_secret_value(), algorithm='HS256')
 
 
-async def current_user(token: str = Depends(oauth2)) -> User:
-    session = await AccessToken.get_or_none(digest=token_hash(token))
-    if session is None or session.expires_at <= datetime.now(timezone.utc):
-        raise HTTPException(401, 'Invalid or expired token', headers={'WWW-Authenticate': 'Bearer'})
-    user = await User.get_or_none(id=session.user_id)
-    if user is None or user.status != 'approved':
+async def current_user(request: Request,
+                       credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer)) -> User:
+    unauthorized = HTTPException(401, 'Invalid or expired token', headers={'WWW-Authenticate': 'Bearer'})
+    if credentials is None:
+        raise unauthorized
+    try:
+        payload = jwt.decode(
+            credentials.credentials,
+            request.app.state.settings.jwt_secret_key.get_secret_value(),
+            algorithms=['HS256'], issuer='telehost', audience='telehost-api',
+            options={'require': ['sub', 'exp', 'iat', 'iss', 'aud', 'ver']},
+        )
+        user_id = UUID(payload['sub'])
+        version = payload['ver']
+        if type(version) is not int:
+            raise unauthorized
+    except (jwt.InvalidTokenError, ValueError, TypeError, KeyError) as exc:
+        raise unauthorized from exc
+    user = await User.get_or_none(id=user_id)
+    if user is None or user.token_version != version:
+        raise unauthorized
+    if user.status != 'approved':
         raise HTTPException(403, 'Account is not approved')
     return user
 

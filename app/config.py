@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     bale_proxy_url: Optional[SecretStr] = None
     admin_username: str = Field(default='admin', pattern=r'^[a-z0-9_]{3,64}$')
     admin_password: Optional[SecretStr] = None
+    jwt_secret_key: SecretStr = Field(min_length=32)
     access_token_expire_minutes: int = Field(default=1440, ge=1, le=43200)
     public_base_url: str = 'http://localhost:8000'
     database_url: str

@@ -23,9 +23,13 @@ class DownloadRequest(BaseModel):
     url: str
 
 
-class Registration(BaseModel):
+class LoginCredentials(BaseModel):
     model_config = ConfigDict(extra='forbid')
     username: str = Field(min_length=3, max_length=64, pattern=r'^[a-zA-Z0-9_]+$')
+    password: SecretStr = Field(min_length=1, max_length=128)
+
+
+class Registration(LoginCredentials):
     password: SecretStr = Field(min_length=12, max_length=128)
 
 

@@ -27,6 +27,10 @@ async def initialize_database(config):
                     raise RuntimeError('Unexpected legacy index name; migrate it manually')
                 await connection.execute_query(f'ALTER TABLE `objects` DROP INDEX `{name}`')
 
+        user_columns = await connection.execute_query_dict('SHOW COLUMNS FROM `users`')
+        if not any(row['Field'] == 'token_version' for row in user_columns):
+            await connection.execute_query('ALTER TABLE `users` ADD COLUMN `token_version` INT NOT NULL DEFAULT 0')
+
     from app.security import hash_password
     admin = await User.filter(is_admin=True).order_by('created_at').first()
     if admin is None:
