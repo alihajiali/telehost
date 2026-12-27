@@ -12,6 +12,7 @@ class StorageError(Exception):
 class RemoteObject:
     file_id: str
     message_id: int
+    message_ids: tuple[int, ...] = ()
 
 
 class StorageBackend(Protocol):

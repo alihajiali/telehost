@@ -2,6 +2,9 @@ from __future__ import annotations
 from typing import Optional
 
 import asyncio
+import json
+import logging
+from tempfile import SpooledTemporaryFile
 from urllib.parse import quote
 
 import aiohttp
@@ -11,6 +14,8 @@ from app.storage.base import RemoteObject, StorageError
 class BotAPIStorage:
     name: str
     origin: str
+    chunk_bytes = 20_000_000
+    manifest_prefix = "telehost:chunks:v1:"
 
     def __init__(self, session: aiohttp.ClientSession, token: str, chat_id: str, proxy: Optional[str] = None):
         self.session = session
@@ -30,6 +35,73 @@ class BotAPIStorage:
             raise StorageError(f'{self.name} is unavailable') from exc
 
     async def upload(self, file, filename, content_type):
+        size = await asyncio.to_thread(file.seek, 0, 2)
+        await asyncio.to_thread(file.seek, 0)
+        if size <= self.chunk_bytes:
+            return await self._upload_one(file, filename, content_type)
+
+        parts = []
+        try:
+            count = (size + self.chunk_bytes - 1) // self.chunk_bytes
+            for index in range(count):
+                if index:
+                    # Respect per-chat bot API pacing between part uploads.
+                    await asyncio.sleep(1.05)
+                with SpooledTemporaryFile(max_size=1024 * 1024) as part:
+                    part_size = await asyncio.to_thread(self._copy_part, file, part)
+                    if part_size == 0:
+                        raise StorageError('Unexpected end of uploaded file')
+                    remote = await self._upload_one(part, f'part-{index + 1:04d}-of-{count:04d}', content_type)
+                    parts.append({'file_id': remote.file_id, 'message_id': remote.message_id, 'size': part_size})
+            if sum(part['size'] for part in parts) != size:
+                raise StorageError('Uploaded file size changed during transfer')
+        except BaseException:
+            for part in parts:
+                try:
+                    await self.delete(part['message_id'])
+                except StorageError:
+                    logging.getLogger(__name__).error('Failed to clean up uploaded part %s', part['message_id'])
+            raise
+        manifest = self.manifest_prefix + json.dumps(parts, separators=(',', ':'))
+        return RemoteObject(manifest, parts[0]['message_id'], tuple(part['message_id'] for part in parts))
+
+    def _copy_part(self, source, target):
+        size = 0
+        while size < self.chunk_bytes:
+            chunk = source.read(min(64 * 1024, self.chunk_bytes - size))
+            if not chunk:
+                break
+            target.write(chunk)
+            size += len(chunk)
+        target.seek(0)
+        return size
+
+    async def download(self, remote_id, target, limit):
+        if not remote_id.startswith(self.manifest_prefix):
+            await self._download_one(remote_id, target, limit)
+        else:
+            try:
+                parts = json.loads(remote_id[len(self.manifest_prefix):])
+                if not isinstance(parts, list) or not parts:
+                    raise ValueError
+                total = 0
+                for part in parts:
+                    if (not isinstance(part, dict) or not isinstance(part.get('file_id'), str)
+                            or not part['file_id'] or type(part.get('size')) is not int
+                            or not 1 <= part['size'] <= self.chunk_bytes):
+                        raise ValueError
+                    total += part['size']
+                if total > limit:
+                    raise StorageError('Remote file exceeds size limit')
+            except (ValueError, TypeError) as exc:
+                raise StorageError('Invalid file part manifest') from exc
+            for part in parts:
+                received = await self._download_one(part['file_id'], target, part['size'])
+                if received != part['size']:
+                    raise StorageError('Downloaded part has an incorrect size')
+        await asyncio.to_thread(target.seek, 0)
+
+    async def _upload_one(self, file, filename, content_type):
         form = aiohttp.FormData()
         form.add_field('chat_id', self.chat_id)
         # Starlette's SpooledTemporaryFile is not an aiohttp IOBase payload
@@ -48,7 +120,7 @@ class BotAPIStorage:
         except (KeyError, TypeError) as exc:
             raise StorageError(f'Unexpected {self.name} response') from exc
 
-    async def download(self, remote_id, target, limit):
+    async def _download_one(self, remote_id, target, limit):
         result = await self._call('getFile', {'file_id': remote_id})
         path = result.get('file_path') if isinstance(result, dict) else None
         if not isinstance(path, str) or not path or path.startswith('/') or any(p in ('.', '..') for p in path.split('/')):
@@ -62,10 +134,10 @@ class BotAPIStorage:
                     size += len(chunk)
                     if size > limit:
                         raise StorageError('Remote file exceeds size limit')
-                    target.write(chunk)
+                    await asyncio.to_thread(target.write, chunk)
         except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
             raise StorageError(f'{self.name} download failed') from exc
-        target.seek(0)
+        return size
 
     async def delete(self, message_id):
         await self._call('deleteMessage', {'chat_id': self.chat_id, 'message_id': message_id})

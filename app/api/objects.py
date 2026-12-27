@@ -1,6 +1,7 @@
 from __future__ import annotations
 from typing import Optional
 
+import asyncio
 import hashlib
 import logging
 from tempfile import SpooledTemporaryFile
@@ -59,10 +60,11 @@ async def upload(request: Request, file: UploadFile = File(...), prefix: str = F
                 download_url=f'{settings.public_base_url.rstrip("/")}/api/v1/objects/{object_id}/content',
             )
         except Exception as exc:
-            try:
-                await request.app.state.storage.delete(remote.message_id)
-            except StorageError:
-                logging.getLogger(__name__).error('Failed to clean up remote message %s', remote.message_id)
+            for message_id in remote.message_ids or (remote.message_id,):
+                try:
+                    await request.app.state.storage.delete(message_id)
+                except StorageError:
+                    logging.getLogger(__name__).error('Failed to clean up remote message %s', message_id)
             if isinstance(exc, IntegrityError):
                 raise HTTPException(409, 'Object key already exists') from exc
             raise
@@ -83,6 +85,17 @@ async def metadata(object_id: UUID, user: User = Depends(current_user)):
     return obj
 
 
+def verify_download(target, expected_size: int, expected_sha256: str):
+    digest = hashlib.sha256()
+    size = 0
+    while chunk := target.read(64 * 1024):
+        digest.update(chunk)
+        size += len(chunk)
+    if size != expected_size or digest.hexdigest() != expected_sha256:
+        raise StorageError('Downloaded file failed integrity check')
+    target.seek(0)
+
+
 async def content(request: Request, obj: StoredObject):
     backend = request.app.state.storages.get(obj.backend)
     if backend is None:
@@ -90,14 +103,7 @@ async def content(request: Request, obj: StoredObject):
     target = SpooledTemporaryFile(max_size=1024 * 1024)
     try:
         await backend.download(obj.remote_id, target, request.app.state.settings.max_file_bytes)
-        digest = hashlib.sha256()
-        size = 0
-        while chunk := target.read(64 * 1024):
-            digest.update(chunk)
-            size += len(chunk)
-        if size != obj.size or digest.hexdigest() != obj.sha256:
-            raise StorageError('Downloaded file failed integrity check')
-        target.seek(0)
+        await asyncio.to_thread(verify_download, target, obj.size, obj.sha256)
     except BaseException:
         target.close()
         raise
