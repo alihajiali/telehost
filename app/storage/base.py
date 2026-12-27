@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import BinaryIO, Protocol
+from typing import BinaryIO, Optional, Protocol
 
 
 class StorageError(Exception):
@@ -13,6 +13,7 @@ class RemoteObject:
     file_id: str
     message_id: int
     message_ids: tuple[int, ...] = ()
+    chat_id: Optional[str] = None
 
 
 class StorageBackend(Protocol):

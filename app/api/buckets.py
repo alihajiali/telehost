@@ -13,6 +13,9 @@ router = APIRouter(prefix='/api/v1/buckets', tags=['Buckets'])
 
 
 async def default_bucket(user: User) -> Bucket:
+    bucket = await Bucket.filter(owner_id=user.id).order_by('created_at', 'id').first()
+    if bucket is not None:
+        return bucket
     bucket, _ = await Bucket.get_or_create(owner_id=user.id, name='default')
     return bucket
 
@@ -26,7 +29,6 @@ async def owned_bucket(bucket_id: UUID, user: User) -> Bucket:
 
 @router.get('', response_model=list[BucketInfo])
 async def list_buckets(user: User = Depends(current_user)):
-    await default_bucket(user)
     return await Bucket.filter(owner_id=user.id).order_by('name')
 
 
@@ -66,8 +68,6 @@ async def rename_bucket(bucket_id: UUID, body: BucketCreate, user: User = Depend
         bucket = await Bucket.filter(id=bucket_id, owner_id=user.id).using_db(connection).select_for_update().first()
         if bucket is None:
             raise HTTPException(404, 'Bucket not found')
-        if bucket.name == 'default':
-            raise HTTPException(409, 'The default bucket cannot be renamed')
         bucket.name = body.name
         try:
             await bucket.save(using_db=connection, update_fields=['name'])
@@ -82,8 +82,6 @@ async def delete_bucket(bucket_id: UUID, user: User = Depends(current_user)):
         bucket = await Bucket.filter(id=bucket_id, owner_id=user.id).using_db(connection).select_for_update().first()
         if bucket is None:
             raise HTTPException(404, 'Bucket not found')
-        if bucket.name == 'default':
-            raise HTTPException(409, 'The default bucket cannot be deleted')
         if await StoredObject.filter(bucket_id=bucket.id).using_db(connection).exists():
             raise HTTPException(409, 'Only empty buckets can be deleted')
         await bucket.delete(using_db=connection)

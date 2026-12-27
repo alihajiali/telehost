@@ -20,6 +20,8 @@ class StoredObject(models.Model):
     bucket = fields.ForeignKeyField('models.Bucket', related_name='objects', null=True, on_delete=fields.RESTRICT)
     visibility = fields.CharField(max_length=7, default='private')
     share_version = fields.IntField(default=0)
+    deleting = fields.BooleanField(default=False)
+    delete_message_ids = fields.JSONField(null=True)
     key = fields.CharField(max_length=700)
     filename = fields.CharField(max_length=255)
     content_type = fields.CharField(max_length=255)
@@ -28,6 +30,7 @@ class StoredObject(models.Model):
     backend = fields.CharField(max_length=32, default='telegram')
     remote_id = fields.TextField()
     remote_message_id = fields.BigIntField()
+    remote_chat_id = fields.CharField(max_length=255, null=True)
     download_url = fields.TextField()
     created_at = fields.DatetimeField(auto_now_add=True)
 

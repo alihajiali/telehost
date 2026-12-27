@@ -4,6 +4,7 @@ from typing import Optional
 import asyncio
 import json
 import logging
+import re
 from tempfile import SpooledTemporaryFile
 from urllib.parse import quote
 
@@ -28,6 +29,12 @@ class BotAPIStorage:
         try:
             async with self.session.post(f'{self.api}/{method}', data=data, proxy=self.proxy) as response:
                 payload = await response.json()
+                if (method == 'deleteMessage' and response.status == 400 and isinstance(payload, dict)
+                        and not payload.get('ok') and isinstance(payload.get('description'), str)
+                        and payload['description'].lower().removeprefix('bad request: ').strip()
+                        in ('message to delete not found', 'message not found')):
+                    # A retry after an interrupted request may find a message already removed.
+                    return True
                 if response.status != 200 or not isinstance(payload, dict) or not payload.get('ok') or 'result' not in payload:
                     raise StorageError(f'{self.name} request failed')
                 return payload['result']
@@ -52,18 +59,22 @@ class BotAPIStorage:
                     if part_size == 0:
                         raise StorageError('Unexpected end of uploaded file')
                     remote = await self._upload_one(part, f'part-{index + 1:04d}-of-{count:04d}', content_type)
-                    parts.append({'file_id': remote.file_id, 'message_id': remote.message_id, 'size': part_size})
+                    parts.append({'file_id': remote.file_id, 'message_id': remote.message_id, 'size': part_size,
+                                  'chat_id': remote.chat_id})
+                    if len({part['chat_id'] for part in parts}) > 1:
+                        raise StorageError('Storage destination changed during upload')
             if sum(part['size'] for part in parts) != size:
                 raise StorageError('Uploaded file size changed during transfer')
         except BaseException:
             for part in parts:
                 try:
-                    await self.delete(part['message_id'])
+                    await self.delete(part['message_id'], chat_id=part.get('chat_id'))
                 except StorageError:
                     logging.getLogger(__name__).error('Failed to clean up uploaded part %s', part['message_id'])
             raise
         manifest = self.manifest_prefix + json.dumps(parts, separators=(',', ':'))
-        return RemoteObject(manifest, parts[0]['message_id'], tuple(part['message_id'] for part in parts))
+        return RemoteObject(manifest, parts[0]['message_id'], tuple(part['message_id'] for part in parts),
+                            chat_id=parts[0]['chat_id'])
 
     def _copy_part(self, source, target):
         size = 0
@@ -116,7 +127,11 @@ class BotAPIStorage:
         form.add_field('document', chunks(), filename=filename, content_type=content_type)
         result = await self._call('sendDocument', form)
         try:
-            return RemoteObject(result['document']['file_id'], result['message_id'])
+            chat = result.get('chat', {})
+            chat_id = str(chat.get('id', self.chat_id)) if isinstance(chat, dict) else str(self.chat_id)
+            # Numeric IDs survive channel username changes; don't persist mutable usernames.
+            chat_id = chat_id if re.fullmatch(r'-?[0-9]+', chat_id) else None
+            return RemoteObject(result['document']['file_id'], result['message_id'], chat_id=chat_id)
         except (KeyError, TypeError) as exc:
             raise StorageError(f'Unexpected {self.name} response') from exc
 
@@ -139,5 +154,6 @@ class BotAPIStorage:
             raise StorageError(f'{self.name} download failed') from exc
         return size
 
-    async def delete(self, message_id):
-        await self._call('deleteMessage', {'chat_id': self.chat_id, 'message_id': message_id})
+    async def delete(self, message_id, *, chat_id=None):
+        await self._call('deleteMessage', {'chat_id': chat_id if chat_id is not None else self.chat_id,
+                                         'message_id': message_id})

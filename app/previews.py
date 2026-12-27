@@ -8,6 +8,8 @@ from app.file_types import TEXT_PREVIEW_BYTES, preview_info
 
 
 async def preview_context(request, obj, content_url):
+    if obj.deleting:
+        raise HTTPException(404, 'Object deletion is pending', headers={'Cache-Control': 'no-store'})
     info = preview_info(obj.filename)
     result = dict(preview_kind=info['kind'], content_url=content_url, text='', truncated=False)
     if info['kind'] == 'text':

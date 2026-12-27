@@ -20,8 +20,10 @@ from app.models import StoredObject, User
 from app.models import Bucket
 from app.api.buckets import default_bucket, owned_bucket
 from app.security import current_user
-from app.schemas import DownloadRequest, ObjectInfo, VisibilityUpdate
+from app.schemas import DownloadRequest, ObjectInfo, ObjectRename, VisibilityUpdate
 from app.storage.base import StorageError
+from app.storage.bot_api import BotAPIStorage
+from app.storage.manifest import object_message_ids
 
 router = APIRouter(prefix='/api/v1', tags=['Objects'])
 
@@ -69,13 +71,20 @@ async def upload(request: Request, file: UploadFile = File(...), prefix: str = F
                     key=key, filename=filename, content_type=content_type, backend=settings.storage_backend,
                     size=size, sha256=digest.hexdigest(), remote_id=remote.file_id,
                     remote_message_id=remote.message_id,
+                    remote_chat_id=remote.chat_id,
                     download_url=f'{settings.public_base_url.rstrip("/")}/api/v1/objects/{object_id}/content',
                     using_db=connection,
                 )
         except Exception as exc:
             for message_id in remote.message_ids or (remote.message_id,):
                 try:
-                    await request.app.state.storage.delete(message_id)
+                    if isinstance(request.app.state.storage, BotAPIStorage):
+                        if remote.chat_id is None:
+                            logging.getLogger(__name__).error('Cannot clean up remote message %s without its original chat', message_id)
+                            continue
+                        await request.app.state.storage.delete(message_id, chat_id=remote.chat_id)
+                    else:
+                        await request.app.state.storage.delete(message_id)
                 except StorageError:
                     logging.getLogger(__name__).error('Failed to clean up remote message %s', message_id)
             if isinstance(exc, IntegrityError):
@@ -102,11 +111,86 @@ async def metadata(object_id: UUID, user: User = Depends(current_user)):
     return obj
 
 
+@router.patch('/objects/{object_id}', response_model=ObjectInfo)
+async def rename(object_id: UUID, body: ObjectRename, user: User = Depends(current_user)):
+    async with in_transaction() as connection:
+        obj = await StoredObject.filter(id=object_id, owner_id=user.id).using_db(connection).select_for_update().first()
+        if obj is None:
+            raise HTTPException(404, 'Object not found')
+        if obj.deleting:
+            raise HTTPException(409, 'Object deletion is pending; retry deletion first')
+        prefix = obj.key.rpartition('/')[0] if body.prefix is None else body.prefix
+        key = make_key(prefix, body.name)
+        if obj.key == key:
+            return obj
+        obj.key, obj.filename = key, body.name
+        obj.content_type = file_media_type(body.name)
+        obj.share_version += 1
+        try:
+            await obj.save(using_db=connection, update_fields=['key', 'filename', 'content_type', 'share_version'])
+        except IntegrityError:
+            raise HTTPException(409, 'Object key already exists')
+    return obj
+
+
+@router.delete('/objects/{object_id}', status_code=204)
+async def delete(object_id: UUID, request: Request, user: User = Depends(current_user)):
+    # Commit the inaccessible state before making irreversible remote calls.
+    async with in_transaction() as connection:
+        obj = await StoredObject.filter(id=object_id, owner_id=user.id).using_db(connection).select_for_update().first()
+        if obj is None:
+            raise HTTPException(404, 'Object not found')
+        backend = request.app.state.storages.get(obj.backend)
+        if backend is None:
+            raise HTTPException(503, f'Storage backend {obj.backend} is not configured')
+        if isinstance(backend, BotAPIStorage) and obj.remote_chat_id is None:
+            original_chat = getattr(request.app.state.settings, f'legacy_delete_{obj.backend}_chat_id', None)
+            if not original_chat:
+                raise HTTPException(409, 'Original chat is unknown; configure the verified legacy deletion destination',
+                                    headers={'X-Deletion-State': 'destination-required', 'Cache-Control': 'no-store'})
+            obj.remote_chat_id = original_chat
+            await obj.save(using_db=connection, update_fields=['remote_chat_id'])
+        if not obj.deleting:
+            obj.delete_message_ids = object_message_ids(obj.remote_id, obj.remote_message_id)
+            obj.deleting, obj.visibility = True, 'private'
+            obj.share_version += 1
+            await obj.save(using_db=connection, update_fields=['deleting', 'visibility', 'share_version', 'delete_message_ids'])
+
+    # Serialize retries on the object, and retain only messages still requiring cleanup.
+    pending = []
+    async with in_transaction() as connection:
+        obj = await StoredObject.filter(id=object_id, owner_id=user.id).using_db(connection).select_for_update().first()
+        if obj is None:
+            return Response(status_code=204)
+        for message_id in obj.delete_message_ids or []:
+            try:
+                if isinstance(backend, BotAPIStorage):
+                    await backend.delete(message_id, chat_id=obj.remote_chat_id)
+                else:
+                    await backend.delete(message_id)
+            except StorageError:
+                pending.append(message_id)
+        if pending:
+            obj.delete_message_ids = pending
+            await obj.save(using_db=connection, update_fields=['delete_message_ids'])
+        else:
+            await obj.delete(using_db=connection)
+    if pending:
+        raise HTTPException(502, 'Remote deletion is pending; retry DELETE to finish cleanup',
+                            headers={'Cache-Control': 'no-store', 'X-Deletion-State': 'pending'})
+    return Response(status_code=204, headers={'Cache-Control': 'no-store'})
+
+
 @router.patch('/objects/{object_id}/visibility', response_model=ObjectInfo)
 async def change_visibility(object_id: UUID, body: VisibilityUpdate, user: User = Depends(current_user)):
-    obj = await metadata(object_id, user)
-    obj.visibility = body.visibility
-    await obj.save(update_fields=['visibility'])
+    async with in_transaction() as connection:
+        obj = await StoredObject.filter(id=object_id, owner_id=user.id).using_db(connection).select_for_update().first()
+        if obj is None:
+            raise HTTPException(404, 'Object not found')
+        if obj.deleting:
+            raise HTTPException(409, 'Object deletion is pending')
+        obj.visibility = body.visibility
+        await obj.save(using_db=connection, update_fields=['visibility'])
     return obj
 
 
@@ -122,6 +206,8 @@ def verify_download(target, expected_size: int, expected_sha256: str):
 
 
 async def fetch_object(request: Request, obj: StoredObject):
+    if obj.deleting:
+        raise HTTPException(404, 'Object deletion is pending', headers={'Cache-Control': 'no-store'})
     backend = request.app.state.storages.get(obj.backend)
     if backend is None:
         raise HTTPException(503, f'Storage backend {obj.backend} is not configured')
@@ -157,6 +243,8 @@ def byte_range(header: str, size: int):
 
 
 async def content(request: Request, obj: StoredObject, *, inline=False, media_type=None):
+    if obj.deleting:
+        raise HTTPException(404, 'Object deletion is pending', headers={'Cache-Control': 'no-store'})
     from urllib.parse import quote
     etag = f'"{obj.sha256}"'
     headers = {

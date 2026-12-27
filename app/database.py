@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from tortoise import Tortoise
-from app.models import Bucket, StoredObject, User
+from app.models import StoredObject, User
 
 
 async def initialize_database(config):
@@ -20,6 +20,12 @@ async def initialize_database(config):
             await connection.execute_query("ALTER TABLE `objects` ADD COLUMN `visibility` VARCHAR(7) NOT NULL DEFAULT 'private'")
         if 'share_version' not in columns:
             await connection.execute_query('ALTER TABLE `objects` ADD COLUMN `share_version` INT NOT NULL DEFAULT 0')
+        if 'deleting' not in columns:
+            await connection.execute_query('ALTER TABLE `objects` ADD COLUMN `deleting` BOOL NOT NULL DEFAULT 0')
+        if 'delete_message_ids' not in columns:
+            await connection.execute_query('ALTER TABLE `objects` ADD COLUMN `delete_message_ids` JSON NULL')
+        if 'remote_chat_id' not in columns:
+            await connection.execute_query('ALTER TABLE `objects` ADD COLUMN `remote_chat_id` VARCHAR(255) NULL')
         user_columns = await connection.execute_query_dict('SHOW COLUMNS FROM `users`')
         if not any(row['Field'] == 'token_version' for row in user_columns):
             await connection.execute_query('ALTER TABLE `users` ADD COLUMN `token_version` INT NOT NULL DEFAULT 0')
@@ -35,10 +41,12 @@ async def initialize_database(config):
                                   password_hash=await hash_password(config.admin_password.get_secret_value()),
                                   status='approved', is_admin=True)
     await StoredObject.filter(owner_id=None).update(owner_id=admin.id)
-    # Preserve IDs, keys and links. Existing files stay private inside each owner's default bucket.
+    # Only backfill legacy objects; don't recreate a bucket deliberately renamed/deleted by its owner.
+    from app.api.buckets import default_bucket
     async for user in User.all():
-        bucket, _ = await Bucket.get_or_create(owner_id=user.id, name='default')
-        await StoredObject.filter(owner_id=user.id, bucket_id=None).update(bucket_id=bucket.id)
+        if await StoredObject.filter(owner_id=user.id, bucket_id=None).exists():
+            bucket = await default_bucket(user)
+            await StoredObject.filter(owner_id=user.id, bucket_id=None).update(bucket_id=bucket.id)
 
     if mysql:
         indexes = await connection.execute_query_dict('SHOW INDEX FROM `objects`')

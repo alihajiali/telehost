@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     bale_bot_token: Optional[SecretStr] = None
     bale_chat_id: Optional[str] = None
     bale_proxy_url: Optional[SecretStr] = None
+    # Explicit, verified original destinations for files uploaded before chat IDs were recorded.
+    legacy_delete_telegram_chat_id: Optional[str] = Field(default=None, pattern=r'^-?[0-9]+$')
+    legacy_delete_bale_chat_id: Optional[str] = Field(default=None, pattern=r'^-?[0-9]+$')
     admin_username: str = Field(default='admin', pattern=r'^[a-z0-9_]{3,64}$')
     admin_password: Optional[SecretStr] = None
     jwt_secret_key: SecretStr = Field(min_length=32)

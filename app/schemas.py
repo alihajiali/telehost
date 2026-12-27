@@ -12,6 +12,7 @@ class ObjectInfo(BaseModel):
     bucket_id: UUID
     visibility: Literal['private', 'public']
     public_url: Optional[str]
+    deleting: bool
     key: str
     filename: str
     content_type: str
@@ -41,6 +42,12 @@ class BucketInfo(BaseModel):
 class VisibilityUpdate(BaseModel):
     model_config = ConfigDict(extra='forbid')
     visibility: Literal['private', 'public']
+
+
+class ObjectRename(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    name: str = Field(min_length=1, max_length=255)
+    prefix: Optional[str] = Field(default=None, max_length=698)
 
 
 class PresignRequest(BaseModel):

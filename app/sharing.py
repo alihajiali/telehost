@@ -12,6 +12,8 @@ from app.schemas import PresignedURL
 
 
 async def create_link(obj, user, settings, body):
+    if obj.deleting:
+        raise HTTPException(409, 'Object deletion is pending')
     if body.mode == 'preview' and not preview_info(obj.filename)['kind']:
         raise HTTPException(415, 'Preview is unavailable for this format; use a download link')
     now = datetime.now(timezone.utc).replace(microsecond=0)
@@ -44,6 +46,6 @@ async def resolve_link(request, object_id, token):
         raise invalid from exc
     obj = await StoredObject.get_or_none(id=object_id, owner_id=owner_id)
     owner = await User.get_or_none(id=owner_id, status='approved')
-    if obj is None or owner is None or obj.share_version != payload['ver'] or owner.token_version != payload['uv'] or obj.sha256 != payload['digest']:
+    if obj is None or obj.deleting or owner is None or obj.share_version != payload['ver'] or owner.token_version != payload['uv'] or obj.sha256 != payload['digest']:
         raise invalid
     return obj, payload['mode']
