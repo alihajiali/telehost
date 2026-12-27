@@ -12,6 +12,7 @@ from tortoise import Tortoise
 
 from app.api.objects import router
 from app.api.auth import router as auth_router, admin_router
+from app.api.buckets import router as buckets_router
 from app.database import initialize_database
 from app.config import Settings
 from app.storage.base import StorageError
@@ -39,6 +40,7 @@ def create_app(settings: Optional[Settings] = None, storage=None) -> FastAPI:
     app.include_router(auth_router)
     app.include_router(admin_router)
     app.include_router(router)
+    app.include_router(buckets_router)
     from app.web import router as web_router
     app.include_router(web_router)
     app.mount('/static', StaticFiles(directory=Path(__file__).parent / 'static'), name='static')

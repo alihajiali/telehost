@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Optional
+from typing import Optional, Literal
 
 import asyncio
 import hashlib
@@ -12,10 +12,13 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Reques
 from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 from tortoise.exceptions import IntegrityError
+from tortoise.transactions import in_transaction
 
 from app.models import StoredObject, User
+from app.models import Bucket
+from app.api.buckets import default_bucket, owned_bucket
 from app.security import current_user
-from app.schemas import DownloadRequest, ObjectInfo
+from app.schemas import DownloadRequest, ObjectInfo, VisibilityUpdate
 from app.storage.base import StorageError
 
 router = APIRouter(prefix='/api/v1', tags=['Objects'])
@@ -33,10 +36,12 @@ def make_key(prefix: str, filename: str) -> str:
 
 
 @router.post('/objects', response_model=ObjectInfo, status_code=201)
-async def upload(request: Request, file: UploadFile = File(...), prefix: str = Form(''), name: Optional[str] = Form(None), user: User = Depends(current_user)):
+async def upload(request: Request, file: UploadFile = File(...), prefix: str = Form(''), name: Optional[str] = Form(None), user: User = Depends(current_user),
+                 bucket_id: Optional[UUID] = Form(None), visibility: Literal['private', 'public'] = Form('private')):
+    bucket = await owned_bucket(bucket_id, user) if bucket_id else await default_bucket(user)
     filename = name if name is not None else (file.filename or 'file')
     key = make_key(prefix, filename)
-    if await StoredObject.filter(owner_id=user.id, key=key).exists():
+    if await StoredObject.filter(bucket_id=bucket.id, key=key).exists():
         raise HTTPException(409, 'Object key already exists')
     settings = request.app.state.settings
     digest = hashlib.sha256()
@@ -52,13 +57,19 @@ async def upload(request: Request, file: UploadFile = File(...), prefix: str = F
         remote = await request.app.state.storage.upload(file.file, filename, content_type)
         object_id = uuid4()
         try:
-            return await StoredObject.create(
-                id=object_id, owner_id=user.id, key=key, filename=filename, content_type=content_type,
-                backend=settings.storage_backend,
-                size=size, sha256=digest.hexdigest(), remote_id=remote.file_id,
-                remote_message_id=remote.message_id,
-                download_url=f'{settings.public_base_url.rstrip("/")}/api/v1/objects/{object_id}/content',
-            )
+            async with in_transaction() as connection:
+                # Serialize final insertion with empty-bucket deletion.
+                existing = await Bucket.filter(id=bucket.id, owner_id=user.id).using_db(connection).select_for_update().first()
+                if existing is None:
+                    raise HTTPException(404, 'Bucket was deleted during upload')
+                return await StoredObject.create(
+                    id=object_id, owner_id=user.id, bucket_id=bucket.id, visibility=visibility,
+                    key=key, filename=filename, content_type=content_type, backend=settings.storage_backend,
+                    size=size, sha256=digest.hexdigest(), remote_id=remote.file_id,
+                    remote_message_id=remote.message_id,
+                    download_url=f'{settings.public_base_url.rstrip("/")}/api/v1/objects/{object_id}/content',
+                    using_db=connection,
+                )
         except Exception as exc:
             for message_id in remote.message_ids or (remote.message_id,):
                 try:
@@ -73,8 +84,12 @@ async def upload(request: Request, file: UploadFile = File(...), prefix: str = F
 
 
 @router.get('/objects', response_model=list[ObjectInfo])
-async def list_objects(prefix: str = '', limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0), user: User = Depends(current_user)):
-    return await StoredObject.filter(owner_id=user.id, key__startswith=prefix).order_by('key').offset(offset).limit(limit)
+async def list_objects(prefix: str = '', limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0), user: User = Depends(current_user), bucket_id: Optional[UUID] = None):
+    query = StoredObject.filter(owner_id=user.id, key__startswith=prefix)
+    if bucket_id:
+        await owned_bucket(bucket_id, user)
+        query = query.filter(bucket_id=bucket_id)
+    return await query.order_by('key', 'id').offset(offset).limit(limit)
 
 
 @router.get('/objects/{object_id}', response_model=ObjectInfo)
@@ -82,6 +97,14 @@ async def metadata(object_id: UUID, user: User = Depends(current_user)):
     obj = await StoredObject.get_or_none(id=object_id, owner_id=user.id)
     if obj is None:
         raise HTTPException(404, 'Object not found')
+    return obj
+
+
+@router.patch('/objects/{object_id}/visibility', response_model=ObjectInfo)
+async def change_visibility(object_id: UUID, body: VisibilityUpdate, user: User = Depends(current_user)):
+    obj = await metadata(object_id, user)
+    obj.visibility = body.visibility
+    await obj.save(update_fields=['visibility'])
     return obj
 
 
@@ -121,6 +144,8 @@ async def content(request: Request, obj: StoredObject):
         'Content-Length': str(obj.size),
         'ETag': f'"{obj.sha256}"',
         'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'private, no-store',
+        'Referrer-Policy': 'no-referrer',
     }, background=BackgroundTask(target.close))
 
 

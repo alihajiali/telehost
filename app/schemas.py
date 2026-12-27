@@ -2,13 +2,16 @@ from __future__ import annotations
 
 from datetime import datetime
 from uuid import UUID
-from typing import Literal
+from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 
 class ObjectInfo(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
+    bucket_id: UUID
+    visibility: Literal['private', 'public']
+    public_url: Optional[str]
     key: str
     filename: str
     content_type: str
@@ -21,6 +24,23 @@ class ObjectInfo(BaseModel):
 
 class DownloadRequest(BaseModel):
     url: str
+
+
+class BucketCreate(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    name: str = Field(min_length=3, max_length=63, pattern=r'^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$')
+
+
+class BucketInfo(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    name: str
+    created_at: datetime
+
+
+class VisibilityUpdate(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    visibility: Literal['private', 'public']
 
 
 class LoginCredentials(BaseModel):

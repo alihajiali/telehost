@@ -2,31 +2,22 @@ from __future__ import annotations
 
 import re
 from tortoise import Tortoise
-from app.models import StoredObject, User
+from app.models import Bucket, StoredObject, User
 
 
 async def initialize_database(config):
     """Create new tables and upgrade the original MySQL object table in place."""
     await Tortoise.generate_schemas(safe=True)
     connection = Tortoise.get_connection('default')
-    if connection.capabilities.dialect == 'mysql':
-        columns = await connection.execute_query_dict('SHOW COLUMNS FROM `objects`')
-        if not any(row['Field'] == 'owner_id' for row in columns):
+    mysql = connection.capabilities.dialect == 'mysql'
+    if mysql:
+        columns = {row['Field'] for row in await connection.execute_query_dict('SHOW COLUMNS FROM `objects`')}
+        if 'owner_id' not in columns:
             await connection.execute_query('ALTER TABLE `objects` ADD COLUMN `owner_id` CHAR(36) NULL')
-        indexes = await connection.execute_query_dict('SHOW INDEX FROM `objects`')
-        grouped = {}
-        for row in indexes:
-            if row['Non_unique'] == 0:
-                grouped.setdefault(row['Key_name'], []).append((row['Seq_in_index'], row['Column_name']))
-        unique_columns = {name: [column for _, column in sorted(columns)] for name, columns in grouped.items()}
-        if ['owner_id', 'key'] not in unique_columns.values():
-            await connection.execute_query('ALTER TABLE `objects` ADD UNIQUE INDEX `uid_objects_owner_key` (`owner_id`, `key`)')
-        for name, columns in unique_columns.items():
-            if columns == ['key']:
-                if not re.fullmatch(r'[A-Za-z0-9_]+', name):
-                    raise RuntimeError('Unexpected legacy index name; migrate it manually')
-                await connection.execute_query(f'ALTER TABLE `objects` DROP INDEX `{name}`')
-
+        if 'bucket_id' not in columns:
+            await connection.execute_query('ALTER TABLE `objects` ADD COLUMN `bucket_id` CHAR(36) NULL')
+        if 'visibility' not in columns:
+            await connection.execute_query("ALTER TABLE `objects` ADD COLUMN `visibility` VARCHAR(7) NOT NULL DEFAULT 'private'")
         user_columns = await connection.execute_query_dict('SHOW COLUMNS FROM `users`')
         if not any(row['Field'] == 'token_version' for row in user_columns):
             await connection.execute_query('ALTER TABLE `users` ADD COLUMN `token_version` INT NOT NULL DEFAULT 0')
@@ -42,3 +33,33 @@ async def initialize_database(config):
                                   password_hash=await hash_password(config.admin_password.get_secret_value()),
                                   status='approved', is_admin=True)
     await StoredObject.filter(owner_id=None).update(owner_id=admin.id)
+    # Preserve IDs, keys and links. Existing files stay private inside each owner's default bucket.
+    async for user in User.all():
+        bucket, _ = await Bucket.get_or_create(owner_id=user.id, name='default')
+        await StoredObject.filter(owner_id=user.id, bucket_id=None).update(bucket_id=bucket.id)
+
+    if mysql:
+        indexes = await connection.execute_query_dict('SHOW INDEX FROM `objects`')
+        grouped = {}
+        for row in indexes:
+            if row['Non_unique'] == 0:
+                grouped.setdefault(row['Key_name'], []).append((row['Seq_in_index'], row['Column_name']))
+        unique_columns = {name: [column for _, column in sorted(columns)] for name, columns in grouped.items()}
+        if not any(row['Column_name'] == 'owner_id' and row['Seq_in_index'] == 1 and row['Non_unique'] == 1 for row in indexes):
+            await connection.execute_query('ALTER TABLE `objects` ADD INDEX `idx_objects_owner` (`owner_id`)')
+        if ['bucket_id', 'key'] not in unique_columns.values():
+            await connection.execute_query('ALTER TABLE `objects` ADD UNIQUE INDEX `uid_objects_bucket_key` (`bucket_id`, `key`)')
+        # The bucket already identifies its owner, keeping this index within MySQL's byte limit.
+        for name, columns in unique_columns.items():
+            if columns in (['key'], ['owner_id', 'key']):
+                if not re.fullmatch(r'[A-Za-z0-9_]+', name):
+                    raise RuntimeError('Unexpected legacy index name; migrate it manually')
+                await connection.execute_query(f'ALTER TABLE `objects` DROP INDEX `{name}`')
+        foreign_keys = await connection.execute_query_dict(
+            "SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE "
+            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'objects' "
+            "AND COLUMN_NAME = 'bucket_id' AND REFERENCED_TABLE_NAME = 'buckets'")
+        if not foreign_keys:
+            await connection.execute_query(
+                'ALTER TABLE `objects` ADD CONSTRAINT `fk_objects_bucket` '
+                'FOREIGN KEY (`bucket_id`) REFERENCES `buckets` (`id`) ON DELETE RESTRICT')
