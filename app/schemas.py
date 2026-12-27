@@ -43,6 +43,20 @@ class VisibilityUpdate(BaseModel):
     visibility: Literal['private', 'public']
 
 
+class PresignRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    expires_in: int = Field(default=3600, ge=1, le=604800)
+    mode: Literal['download', 'preview'] = 'download'
+
+
+class PresignedURL(BaseModel):
+    url: str
+    expires_in: int
+    expires_at: datetime
+    mode: Literal['download', 'preview']
+    method: Literal['GET'] = 'GET'
+
+
 class LoginCredentials(BaseModel):
     model_config = ConfigDict(extra='forbid')
     username: str = Field(min_length=3, max_length=64, pattern=r'^[a-zA-Z0-9_]+$')

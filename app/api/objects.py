@@ -4,16 +4,18 @@ from typing import Optional, Literal
 import asyncio
 import hashlib
 import logging
+import re
 from tempfile import SpooledTemporaryFile
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from starlette.background import BackgroundTask
 from tortoise.exceptions import IntegrityError
 from tortoise.transactions import in_transaction
 
+from app.file_types import file_media_type
 from app.models import StoredObject, User
 from app.models import Bucket
 from app.api.buckets import default_bucket, owned_bucket
@@ -53,8 +55,8 @@ async def upload(request: Request, file: UploadFile = File(...), prefix: str = F
                 raise HTTPException(413, 'File exceeds size limit')
             digest.update(chunk)
         await file.seek(0)
-        content_type = 'application/octet-stream'
-        remote = await request.app.state.storage.upload(file.file, filename, content_type)
+        content_type = file_media_type(filename)
+        remote = await request.app.state.storage.upload(file.file, filename, 'application/octet-stream')
         object_id = uuid4()
         try:
             async with in_transaction() as connection:
@@ -119,7 +121,7 @@ def verify_download(target, expected_size: int, expected_sha256: str):
     target.seek(0)
 
 
-async def content(request: Request, obj: StoredObject):
+async def fetch_object(request: Request, obj: StoredObject):
     backend = request.app.state.storages.get(obj.backend)
     if backend is None:
         raise HTTPException(503, f'Storage backend {obj.backend} is not configured')
@@ -127,31 +129,92 @@ async def content(request: Request, obj: StoredObject):
     try:
         await backend.download(obj.remote_id, target, request.app.state.settings.max_file_bytes)
         await asyncio.to_thread(verify_download, target, obj.size, obj.sha256)
+        return target
+    except BaseException:
+        target.close()
+        raise
+
+
+def byte_range(header: str, size: int):
+    match = re.fullmatch(r'bytes=(\d*)-(\d*)', header)
+    invalid = HTTPException(416, 'Requested range is not satisfiable', headers={
+        'Content-Range': f'bytes */{size}', 'Cache-Control': 'private, no-store', 'Accept-Ranges': 'bytes'})
+    if not match or size == 0:
+        raise invalid
+    first, last = match.groups()
+    # Bound conversion before int() for untrusted, arbitrarily long range values.
+    if not first and not last or len(first) > 20 or len(last) > 20:
+        raise invalid
+    if not first:
+        suffix = int(last)
+        if suffix == 0:
+            raise invalid
+        return max(0, size - suffix), size - 1
+    start, end = int(first), min(int(last), size - 1) if last else size - 1
+    if start >= size or start > end:
+        raise invalid
+    return start, end
+
+
+async def content(request: Request, obj: StoredObject, *, inline=False, media_type=None):
+    from urllib.parse import quote
+    etag = f'"{obj.sha256}"'
+    headers = {
+        'Content-Disposition': f"{'inline' if inline else 'attachment'}; filename*=UTF-8''{quote(obj.filename, safe='')}",
+        'Content-Length': str(obj.size), 'ETag': etag, 'Accept-Ranges': 'bytes',
+        'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store',
+        'Referrer-Policy': 'no-referrer',
+    }
+    if inline:
+        # Native PDF viewers can be blocked by CSP/iframe sandbox. Other inline
+        # formats remain sandboxed; HTML and SVG are only exposed as text/plain.
+        policy = "default-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+        headers['Content-Security-Policy'] = policy if media_type == 'application/pdf' else 'sandbox; ' + policy
+    media_type = media_type or obj.content_type
+    status_code, start, end = 200, 0, obj.size - 1
+    range_header = request.headers.get('range')
+    if range_header and request.headers.get('if-range', etag) == etag and request.method != 'HEAD':
+        start, end = byte_range(range_header, obj.size)
+        status_code = 206
+        headers['Content-Range'] = f'bytes {start}-{end}/{obj.size}'
+        headers['Content-Length'] = str(end - start + 1)
+    if request.method == 'HEAD':
+        return Response(media_type=media_type, headers=headers)
+    # The backend currently downloads and verifies the whole object, including for a byte range.
+    target = await fetch_object(request, obj)
+    try:
+        target.seek(start)
     except BaseException:
         target.close()
         raise
 
     def chunks():
+        remaining = end - start + 1
         try:
-            while chunk := target.read(64 * 1024):
+            while remaining > 0:
+                chunk = target.read(min(64 * 1024, remaining))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
                 yield chunk
         finally:
             target.close()
 
-    from urllib.parse import quote
-    return StreamingResponse(chunks(), media_type=obj.content_type, headers={
-        'Content-Disposition': f"attachment; filename*=UTF-8''{quote(obj.filename, safe='')}",
-        'Content-Length': str(obj.size),
-        'ETag': f'"{obj.sha256}"',
-        'X-Content-Type-Options': 'nosniff',
-        'Cache-Control': 'private, no-store',
-        'Referrer-Policy': 'no-referrer',
-    }, background=BackgroundTask(target.close))
+    return StreamingResponse(chunks(), status_code=status_code, media_type=media_type,
+                             headers=headers, background=BackgroundTask(target.close))
 
 
+@router.head('/objects/{object_id}/content', include_in_schema=False)
 @router.get('/objects/{object_id}/content')
 async def download(object_id: UUID, request: Request, user: User = Depends(current_user)):
     return await content(request, await metadata(object_id, user))
+
+
+@router.head('/objects/{object_id}/preview', include_in_schema=False)
+@router.get('/objects/{object_id}/preview')
+async def preview(object_id: UUID, request: Request, user: User = Depends(current_user)):
+    from app.previews import inline_content
+    return await inline_content(request, await metadata(object_id, user))
 
 
 @router.post('/downloads')

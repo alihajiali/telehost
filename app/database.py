@@ -18,6 +18,8 @@ async def initialize_database(config):
             await connection.execute_query('ALTER TABLE `objects` ADD COLUMN `bucket_id` CHAR(36) NULL')
         if 'visibility' not in columns:
             await connection.execute_query("ALTER TABLE `objects` ADD COLUMN `visibility` VARCHAR(7) NOT NULL DEFAULT 'private'")
+        if 'share_version' not in columns:
+            await connection.execute_query('ALTER TABLE `objects` ADD COLUMN `share_version` INT NOT NULL DEFAULT 0')
         user_columns = await connection.execute_query_dict('SHOW COLUMNS FROM `users`')
         if not any(row['Field'] == 'token_version' for row in user_columns):
             await connection.execute_query('ALTER TABLE `users` ADD COLUMN `token_version` INT NOT NULL DEFAULT 0')
