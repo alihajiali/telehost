@@ -13,10 +13,13 @@ from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
 from tortoise.functions import Count, Sum
 
-from app.api import auth, objects, buckets
+from app.api import auth, objects, buckets, shares
 from app.browsing import browse_bucket, normalize_prefix
 from app.models import Bucket, StoredObject, User
-from app.schemas import BucketCreate, LoginCredentials, Registration, UserStatusUpdate, VisibilityUpdate
+from app.file_types import preview_info
+from app.previews import inline_content, preview_context
+from app.schemas import BucketCreate, LoginCredentials, PresignRequest, Registration, UserStatusUpdate, VisibilityUpdate
+from app.sharing import create_link, resolve_link
 from app.security import current_user
 from app.storage.base import StorageError
 
@@ -34,6 +37,7 @@ def human_size(value):
 
 templates.env.filters['size'] = human_size
 templates.env.globals['browse_url'] = lambda bucket_id, **params: f'/buckets/{bucket_id}' + ('?' + urlencode(params) if params else '')
+templates.env.globals['preview_info'] = preview_info
 
 
 def secure(request):
@@ -48,7 +52,8 @@ def render(request, template, status_code=200, **context):
     response.headers['Cache-Control'] = 'no-store'
     response.headers['X-Frame-Options'] = 'DENY'
     response.headers['X-Content-Type-Options'] = 'nosniff'
-    response.headers['Content-Security-Policy'] = "default-src 'self'; style-src 'self'; script-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
+    response.headers['Referrer-Policy'] = 'no-referrer'
+    response.headers['Content-Security-Policy'] = "default-src 'self'; style-src 'self'; script-src 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
     return response
 
 
@@ -258,13 +263,49 @@ async def download(object_id: UUID, request: Request, user: User = Depends(conso
     return await objects.download(object_id, request, user)
 
 
+async def file_page(request, user, obj, notice='', share=None):
+    bucket = await buckets.owned_bucket(obj.bucket_id, user)
+    return render(request, 'file_detail.html', **await page_context(user, 'files',
+                  file=obj, bucket=bucket, notice=notice, prefix=obj.key.rpartition('/')[0],
+                  preview_kind=preview_info(obj.filename)['kind'], share=share))
+
+
 @router.get('/files/{object_id}')
 async def file_detail(object_id: UUID, request: Request, user: User = Depends(console_user),
                       notice: str = Query('', max_length=200)):
+    return await file_page(request, user, await objects.metadata(object_id, user), notice)
+
+
+@router.get('/files/{object_id}/preview')
+async def preview_page(object_id: UUID, request: Request, user: User = Depends(console_user)):
     obj = await objects.metadata(object_id, user)
-    bucket = await buckets.owned_bucket(obj.bucket_id, user)
-    return render(request, 'file_detail.html', **await page_context(user, 'files',
-                  file=obj, bucket=bucket, notice=notice, prefix=obj.key.rpartition('/')[0]))
+    context = await preview_context(request, obj, f'/files/{object_id}/preview/content')
+    return render(request, 'preview.html', **await page_context(user, 'files', file=obj, **context))
+
+
+@router.head('/files/{object_id}/preview/content')
+@router.get('/files/{object_id}/preview/content')
+async def preview_content(object_id: UUID, request: Request, user: User = Depends(console_user)):
+    return await inline_content(request, await objects.metadata(object_id, user))
+
+
+@router.post('/files/{object_id}/presign', dependencies=[Depends(csrf_check)])
+async def presign(object_id: UUID, request: Request, user: User = Depends(console_user),
+                  expires_in: int = Form(3600, ge=1, le=604800), mode: Literal['download', 'preview'] = Form('download')):
+    obj = await objects.metadata(object_id, user)
+    try:
+        share = await create_link(obj, user, request.app.state.settings, PresignRequest(expires_in=expires_in, mode=mode))
+    except HTTPException as exc:
+        if exc.status_code != 415:
+            raise
+        return redirect(f'/files/{object_id}', notice='این فرمت پیش‌نمایش ندارد. لینک دانلود بسازید.')
+    return await file_page(request, user, obj, 'لینک موقت آماده است.', share)
+
+
+@router.post('/files/{object_id}/presign/revoke', dependencies=[Depends(csrf_check)])
+async def revoke_links(object_id: UUID, user: User = Depends(console_user)):
+    await shares.revoke(object_id, user)
+    return redirect(f'/files/{object_id}', notice='تمام لینک‌های موقت قبلی این فایل باطل شدند.')
 
 
 @router.post('/files/{object_id}/visibility', dependencies=[Depends(csrf_check)])
@@ -273,12 +314,54 @@ async def visibility(object_id: UUID, visibility: Literal['private', 'public'] =
     return redirect(f'/files/{object_id}', notice='سطح دسترسی فایل تغییر کرد.')
 
 
-@router.get('/public/{object_id}')
-async def public_download(object_id: UUID, request: Request):
+async def public_object(object_id):
     obj = await StoredObject.get_or_none(id=object_id, visibility='public')
     if obj is None or not await User.filter(id=obj.owner_id, status='approved').exists():
         raise HTTPException(404, 'File not found', headers={'Cache-Control': 'no-store'})
-    return await objects.content(request, obj)
+    return obj
+
+
+@router.head('/public/{object_id}')
+@router.get('/public/{object_id}')
+async def public_download(object_id: UUID, request: Request):
+    return await objects.content(request, await public_object(object_id))
+
+
+@router.get('/public/{object_id}/preview')
+async def public_preview(object_id: UUID, request: Request):
+    obj = await public_object(object_id)
+    context = await preview_context(request, obj, f'/public/{object_id}/preview/content')
+    return render(request, 'shared_preview.html', file=obj, download_url=f'/public/{object_id}', **context)
+
+
+@router.head('/public/{object_id}/preview/content')
+@router.get('/public/{object_id}/preview/content')
+async def public_preview_content(object_id: UUID, request: Request):
+    return await inline_content(request, await public_object(object_id))
+
+
+@router.head('/shared/{object_id}')
+@router.get('/shared/{object_id}')
+async def shared_file(object_id: UUID, request: Request, token: str = Query(..., min_length=1, max_length=4096)):
+    obj, mode = await resolve_link(request, object_id, token)
+    if mode == 'download':
+        return await objects.content(request, obj)
+    if request.method == 'HEAD':
+        response = Response(headers={'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'}, media_type='text/html')
+        # HTML length is unknown without rendering/downloading text previews.
+        del response.headers['Content-Length']
+        return response
+    context = await preview_context(request, obj, f'/shared/{object_id}/content?' + urlencode({'token': token}))
+    return render(request, 'shared_preview.html', file=obj, download_url=None, **context)
+
+
+@router.head('/shared/{object_id}/content')
+@router.get('/shared/{object_id}/content')
+async def shared_content(object_id: UUID, request: Request, token: str = Query(..., min_length=1, max_length=4096)):
+    obj, mode = await resolve_link(request, object_id, token)
+    if mode != 'preview':
+        raise HTTPException(403, 'This link is scoped to downloads', headers={'Cache-Control': 'no-store'})
+    return await inline_content(request, obj)
 
 
 @router.get('/admin/users')

@@ -1,0 +1,8 @@
+{% extends 'base.html' %}
+{% block title %}پیش‌نمایش · {{ file.filename }}{% endblock %}
+{% block heading %}پیش‌نمایش فایل{% endblock %}
+{% block description %}{{ file.filename }} · {{ file.size|size }}{% endblock %}
+{% block header_action %}<div class="actions"><a class="button" href="/files/{{ file.id }}">جزئیات و اشتراک</a><a class="button primary" href="/files/{{ file.id }}/download">{{ icon('download', 16) }} دانلود</a></div>{% endblock %}
+{% block content %}
+<section class="panel preview-panel"><div class="preview-toolbar"><span class="preview-file-icon">{{ icon('file', 20) }}</span><strong dir="auto">{{ file.filename }}</strong><span class="badge">{{ {'image':'تصویر', 'video':'ویدیو', 'audio':'صوت', 'pdf':'PDF', 'text':'متن'}.get(preview_kind, 'فایل') }}</span><span class="visibility {{ file.visibility }}">{{ 'عمومی' if file.visibility == 'public' else 'خصوصی' }}</span></div>{% include '_preview_viewer.html' %}</section>
+{% endblock %}

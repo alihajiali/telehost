@@ -2,13 +2,13 @@
 {% block title %}آپلود فایل{% endblock %}
 {% block heading %}فایل بعدی شما، همین‌جا{% endblock %}
 {% block description %}باکت و مسیر را انتخاب کنید و سطح دسترسی فایل را مشخص کنید.{% endblock %}
-{% block header_action %}<a class="button" href="/buckets">مشاهده باکت‌ها ↖</a>{% endblock %}
+{% block header_action %}<a class="button" href="/buckets">مشاهده باکت‌ها {{ icon('arrow-up-right', 16) }}</a>{% endblock %}
 {% block content %}
 <div class="upload-page-grid"><section class="panel"><form method="post" action="/upload" enctype="multipart/form-data" class="dedicated-upload">
 <input type="hidden" name="csrf" value="{{ csrf }}">
-<label class="file-picker"><span class="upload-cloud">⇧</span><strong>فایل خود را انتخاب کنید</strong><small>حداکثر حجم هر فایل: {{ max_file_bytes|size }}</small><input type="file" name="file" required></label>
+<label class="file-picker"><span class="upload-cloud">{{ icon('cloud', 34) }}</span><strong>فایل خود را انتخاب کنید</strong><small>حداکثر حجم هر فایل: {{ max_file_bytes|size }}</small><input type="file" name="file" required></label>
 <div class="form-columns"><label>باکت مقصد<select name="bucket_id" dir="ltr">{% for bucket in buckets %}<option value="{{ bucket.id }}" {% if bucket.id == selected.id %}selected{% endif %}>{{ bucket.name }}</option>{% endfor %}</select></label><label>مسیر پوشه <span class="muted">اختیاری</span><input name="prefix" dir="ltr" value="{{ prefix }}" placeholder="documents/2026" maxlength="698"></label></div>
-<fieldset class="visibility-options"><legend>دسترسی فایل</legend><label><input type="radio" name="visibility" value="private" checked><span><strong>▣ خصوصی</strong><small>فقط شما با ورود به حساب امکان دانلود دارید.</small></span></label><label><input type="radio" name="visibility" value="public"><span><strong>◉ عمومی</strong><small>هر کسی که لینک فایل را داشته باشد امکان دانلود دارد.</small></span></label></fieldset>
-<button class="primary wide">آپلود فایل ↑</button>
-</form></section><aside class="panel upload-guide"><div class="guide-icon">◈</div><span class="eyebrow">MAKE ROOM FOR MORE</span><h2>یک ساختار مرتب،<br>از اولین فایل.</h2><p>باکت، فضای مستقل پروژه شماست. مسیرهایی مثل <b dir="ltr">photos/travel</b> به‌صورت خودکار پوشه‌ها را می‌سازند.</p><ul><li>نام فایل در هر باکت و مسیر باید یکتا باشد.</li><li>فایل‌های جدید به‌صورت پیش‌فرض خصوصی هستند.</li><li>سطح دسترسی بعداً از صفحه جزئیات قابل تغییر است.</li><li>برای فایل‌های بزرگ تا پایان انتقال منتظر بمانید.</li></ul></aside></div>
+<fieldset class="visibility-options"><legend>دسترسی فایل</legend><label><input type="radio" name="visibility" value="private" checked><span><strong>{{ icon('lock', 17) }} خصوصی</strong><small>فقط شما با ورود به حساب امکان دانلود دارید.</small></span></label><label><input type="radio" name="visibility" value="public"><span><strong>{{ icon('globe', 17) }} عمومی</strong><small>هر کسی که لینک فایل را داشته باشد امکان دانلود دارد.</small></span></label></fieldset>
+<button class="primary wide">{{ icon('upload', 17) }} آپلود فایل</button>
+</form></section><aside class="panel upload-guide"><div class="guide-icon">{{ icon('layers', 27) }}</div><span class="eyebrow">MAKE ROOM FOR MORE</span><h2>یک ساختار مرتب،<br>از اولین فایل.</h2><p>باکت، فضای مستقل پروژه شماست. مسیرهایی مثل <b dir="ltr">photos/travel</b> به‌صورت خودکار پوشه‌ها را می‌سازند.</p><ul><li>نام فایل در هر باکت و مسیر باید یکتا باشد.</li><li>فایل‌های جدید به‌صورت پیش‌فرض خصوصی هستند.</li><li>سطح دسترسی بعداً از صفحه جزئیات قابل تغییر است.</li><li>برای فایل‌های بزرگ تا پایان انتقال منتظر بمانید.</li></ul></aside></div>
 {% endblock %}

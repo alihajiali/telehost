@@ -1,0 +1,19 @@
+<div class="preview-viewer {{ preview_kind or 'unsupported' }}-viewer">
+{% if preview_kind == 'image' %}
+  <img src="{{ content_url }}" alt="{{ file.filename }}" class="preview-image">
+{% elif preview_kind == 'video' %}
+  <video controls preload="metadata" playsinline aria-label="پیش‌نمایش {{ file.filename }}"><source src="{{ content_url }}">مرورگر شما از این فرمت پشتیبانی نمی‌کند.</video>
+{% elif preview_kind == 'audio' %}
+  <div class="audio-art" aria-hidden="true"><span>{{ icon('audio', 38) }}</span><i></i><i></i><i></i><i></i><i></i></div>
+  <h2 dir="auto">{{ file.filename }}</h2><audio controls preload="metadata" aria-label="پیش‌نمایش {{ file.filename }}"><source src="{{ content_url }}">مرورگر شما از این فرمت پشتیبانی نمی‌کند.</audio>
+{% elif preview_kind == 'pdf' %}
+  <iframe src="{{ content_url }}" title="پیش‌نمایش PDF: {{ file.filename }}" referrerpolicy="no-referrer" class="pdf-frame"></iframe>
+{% elif preview_kind == 'text' %}
+  <div class="code-toolbar"><span>متن فایل · UTF-8</span><span>{{ 'نمایش بخشی از فایل' if truncated else 'پیش‌نمایش متنی' }}</span></div>
+  <pre class="text-preview" dir="ltr"><code>{{ text }}</code></pre>
+{% else %}
+  <div class="unsupported-preview"><span>{{ icon('file', 40) }}</span><h2>پیش‌نمایش این فرمت در دسترس نیست</h2><p>برای مشاهده این فایل، آن را دانلود و با برنامه مناسب باز کنید.</p></div>
+{% endif %}
+</div>
+{% if truncated %}<p class="preview-hint">برای خوانایی بهتر، فقط ۲۵۶ کیلوبایت ابتدای متن نمایش داده می‌شود.</p>{% endif %}
+{% if preview_kind in ['audio', 'video', 'pdf'] %}<p class="preview-hint">نمایش این فرمت به پشتیبانی مرورگر شما بستگی دارد.</p>{% endif %}
