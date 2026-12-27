@@ -87,7 +87,8 @@ Bot API عمومی دانلود تا ۲۰ مگابایت را پشتیبانی �
 درایور MySQL با `pip install -r requirements.txt` نصب می‌شود. کلید فایل حداکثر ۷۰۰ کاراکتر است تا unique index با utf8mb4 در MySQL قابل ایجاد باشد.
 
 ```bash
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 docker compose logs -f app
 ```
 
@@ -95,13 +96,21 @@ Compose از MySQL موجود روی میزبان استفاده می‌کند �
 
 `/health` اتصال دیتابیس را بررسی می‌کند. `.env` در Git و context بیلد Docker قرار نمی‌گیرد و ایمیج با کاربر غیر root اجرا می‌شود.
 
-## GitHub Actions
+## GitHub Actions و GHCR
 
-فایل `.github/workflows/ci.yml` با push، pull request یا اجرای دستی فعال می‌شود. بدون اجرای تست یا بررسی اتصال دیتابیس، ایمیج Docker بیلد و فایل `telehost-image.tar` به‌مدت ۷ روز به‌عنوان artifact ذخیره می‌شود. نیازی به secrets واقعی پروژه برای CI نیست؛ انتشار در registry در این نسخه فعال نشده است.
+با push روی `main`، workflow بدون اجرای تست ایمیج را بیلد و با تگ‌های `latest` و `sha-<commit>` در `ghcr.io/alihajiali/telehost` منتشر می‌کند. Pull request فقط بیلد می‌شود و انتشار ندارد. اجرای دستی روی `main` هم انتشار انجام می‌دهد.
 
-پس از دانلود artifact:
+Compose ایمیج `ghcr.io/alihajiali/telehost:latest` را دریافت می‌کند و بیلد محلی ندارد. برای به‌روزرسانی:
 
 ```bash
-docker load -i telehost-image.tar
+docker compose pull
+docker compose up -d
 ```
 
+انتشار با `GITHUB_TOKEN` و مجوز `packages: write` انجام می‌شود و نیازی به ذخیره توکن جداگانه در Secrets ندارد. اگر تنظیمات سازمان یا مخزن مجوز نوشتن پکیج را محدود کرده باشند، باید آن دسترسی فعال شود.
+
+پس از اولین انتشار، برای دریافت بدون ورود به حساب، visibility پکیج را در GitHub Packages روی Public بگذارید. برای پکیج Private، ابتدا با توکن دارای `read:packages` وارد شوید:
+
+```bash
+echo "$GHCR_TOKEN" | docker login ghcr.io -u alihajiali --password-stdin
+```

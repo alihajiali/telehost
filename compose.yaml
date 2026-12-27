@@ -1,8 +1,7 @@
 services:
   app:
-    build:
-      context: .
-    image: telehost:local
+    image: ghcr.io/alihajiali/telehost:latest
+    pull_policy: always
     restart: unless-stopped
     init: true
     env_file:
