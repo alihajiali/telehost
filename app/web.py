@@ -4,7 +4,7 @@ from pathlib import Path
 import secrets
 from uuid import UUID
 from typing import Optional, Literal
-from urllib.parse import urlencode
+from urllib.parse import urlencode, unquote, urlsplit
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import RedirectResponse
@@ -18,7 +18,7 @@ from app.browsing import browse_bucket, normalize_prefix
 from app.models import Bucket, StoredObject, User
 from app.file_types import preview_info
 from app.previews import inline_content, preview_context
-from app.schemas import BucketCreate, LoginCredentials, PresignRequest, Registration, UserStatusUpdate, VisibilityUpdate
+from app.schemas import BucketCreate, LoginCredentials, ObjectRename, PresignRequest, Registration, UserStatusUpdate, VisibilityUpdate
 from app.sharing import create_link, resolve_link
 from app.security import current_user
 from app.storage.base import StorageError
@@ -46,8 +46,11 @@ def secure(request):
 
 def render(request, template, status_code=200, **context):
     csrf = request.cookies.get('console_csrf') or secrets.token_urlsafe(32)
+    theme = request.cookies.get('console_theme', 'system')
+    if theme not in ('light', 'dark', 'system'):
+        theme = 'system'
     response = templates.TemplateResponse(request=request, name=template,
-                                          context={'csrf': csrf, **context}, status_code=status_code)
+                                          context={'csrf': csrf, 'theme': theme, **context}, status_code=status_code)
     response.set_cookie('console_csrf', csrf, httponly=True, secure=secure(request), samesite='strict')
     response.headers['Cache-Control'] = 'no-store'
     response.headers['X-Frame-Options'] = 'DENY'
@@ -61,6 +64,26 @@ async def csrf_check(request: Request, csrf: str = Form(...)):
     expected = request.cookies.get('console_csrf', '')
     if not expected or not secrets.compare_digest(expected, csrf):
         raise HTTPException(403, 'Invalid form token; reload the page')
+
+
+@router.post('/preferences/theme', dependencies=[Depends(csrf_check)])
+async def set_theme(request: Request, theme: Literal['light', 'dark', 'system'] = Form(...),
+                    return_to: str = Form('/', alias='next', max_length=8192)):
+    # Keep preference submissions on this origin, including when a page has a query string.
+    try:
+        parsed = urlsplit(return_to)
+        decoded_path = unquote(parsed.path)
+        if (parsed.scheme or parsed.netloc or not decoded_path.startswith('/') or decoded_path.startswith('//')
+                or chr(92) in decoded_path or any(ord(char) < 32 for char in return_to + decoded_path)):
+            return_to = '/'
+    except ValueError:
+        return_to = '/'
+    response = RedirectResponse(return_to, status_code=303)
+    response.set_cookie('console_theme', theme, max_age=31536000, httponly=True,
+                        secure=secure(request), samesite='lax')
+    response.headers['Cache-Control'] = 'no-store'
+    response.headers['Referrer-Policy'] = 'no-referrer'
+    return response
 
 
 async def console_user(request: Request):
@@ -152,7 +175,6 @@ async def storage_stats(user):
 
 @router.get('/')
 async def dashboard(request: Request, user: User = Depends(console_user)):
-    await buckets.default_bucket(user)
     return render(request, 'dashboard.html', **await page_context(user, 'overview', **await storage_stats(user)))
 
 
@@ -172,7 +194,6 @@ async def analytics(request: Request, user: User = Depends(console_user)):
 @router.get('/buckets')
 async def bucket_list(request: Request, user: User = Depends(console_user),
                       notice: str = Query('', max_length=200), page: int = Query(1, ge=1)):
-    await buckets.default_bucket(user)
     query = Bucket.filter(owner_id=user.id)
     total = await query.count()
     owned = await query.order_by('name').offset((page - 1) * 24).limit(24)
@@ -203,7 +224,9 @@ async def browser_page(request, user, bucket, active, prefix, q, page, notice):
 async def file_list(request: Request, user: User = Depends(console_user), bucket_id: Optional[UUID] = None,
                     prefix: str = Query('', max_length=700), q: str = Query('', max_length=200),
                     page: int = Query(1, ge=1), notice: str = Query('', max_length=200)):
-    bucket = await buckets.owned_bucket(bucket_id, user) if bucket_id else await buckets.default_bucket(user)
+    bucket = await buckets.owned_bucket(bucket_id, user) if bucket_id else await Bucket.filter(owner_id=user.id).order_by('created_at', 'id').first()
+    if bucket is None:
+        return redirect('/buckets', notice='برای شروع، اولین باکت خود را بسازید.')
     return await browser_page(request, user, bucket, 'files', prefix, q, page, notice)
 
 
@@ -214,6 +237,24 @@ async def bucket_page(bucket_id: UUID, request: Request, user: User = Depends(co
     return await browser_page(request, user, await buckets.owned_bucket(bucket_id, user), 'buckets', prefix, q, page, notice)
 
 
+@router.get('/buckets/{bucket_id}/settings')
+async def bucket_settings(bucket_id: UUID, request: Request, user: User = Depends(console_user),
+                          notice: str = Query('', max_length=200)):
+    bucket = await buckets.owned_bucket(bucket_id, user)
+    files = await StoredObject.filter(bucket_id=bucket.id, owner_id=user.id).count()
+    return render(request, 'bucket_settings.html', **await page_context(user, 'buckets',
+                  bucket=bucket, files=files, notice=notice))
+
+
+@router.get('/buckets/{bucket_id}/delete')
+async def confirm_bucket_delete(bucket_id: UUID, request: Request, user: User = Depends(console_user)):
+    bucket = await buckets.owned_bucket(bucket_id, user)
+    files = await StoredObject.filter(bucket_id=bucket.id, owner_id=user.id).count()
+    return render(request, 'confirm_delete.html', **await page_context(user, 'buckets', kind='bucket',
+                  item_name=bucket.name, target=f'/buckets/{bucket.id}/delete', can_delete=files == 0,
+                  back_url=f'/buckets/{bucket.id}/settings', files=files, pending=False))
+
+
 @router.post('/buckets/{bucket_id}/rename', dependencies=[Depends(csrf_check)])
 async def rename_bucket(bucket_id: UUID, name: str = Form(...), user: User = Depends(console_user)):
     try:
@@ -221,12 +262,12 @@ async def rename_bucket(bucket_id: UUID, name: str = Form(...), user: User = Dep
     except (HTTPException, ValidationError) as exc:
         if isinstance(exc, HTTPException) and exc.status_code == 404:
             raise
-        return redirect(f'/buckets/{bucket_id}', notice=exc.detail if isinstance(exc, HTTPException) else 'نام باکت معتبر نیست.')
-    return redirect(f'/buckets/{bucket_id}', notice='نام باکت تغییر کرد.')
+        return redirect(f'/buckets/{bucket_id}/settings', notice=exc.detail if isinstance(exc, HTTPException) else 'نام باکت معتبر نیست.')
+    return redirect(f'/buckets/{bucket_id}/settings', notice='نام باکت تغییر کرد.')
 
 
 @router.post('/buckets/{bucket_id}/delete', dependencies=[Depends(csrf_check)])
-async def delete_bucket(bucket_id: UUID, user: User = Depends(console_user)):
+async def delete_bucket(bucket_id: UUID, confirm: Literal['delete'] = Form(...), user: User = Depends(console_user)):
     try:
         await buckets.delete_bucket(bucket_id, user)
     except HTTPException as exc:
@@ -239,7 +280,9 @@ async def delete_bucket(bucket_id: UUID, user: User = Depends(console_user)):
 @router.get('/upload')
 async def upload_page(request: Request, user: User = Depends(console_user), bucket_id: Optional[UUID] = None,
                       prefix: str = Query('', max_length=700), notice: str = Query('', max_length=200)):
-    selected = await buckets.owned_bucket(bucket_id, user) if bucket_id else await buckets.default_bucket(user)
+    selected = await buckets.owned_bucket(bucket_id, user) if bucket_id else await Bucket.filter(owner_id=user.id).order_by('created_at', 'id').first()
+    if selected is None:
+        return redirect('/buckets', notice='ابتدا یک باکت برای آپلود فایل بسازید.')
     return render(request, 'upload.html', **await page_context(user, 'upload',
                   buckets=await Bucket.filter(owner_id=user.id).order_by('name'), selected=selected,
                   prefix=normalize_prefix(prefix), notice=notice, max_file_bytes=request.app.state.settings.max_file_bytes))
@@ -274,6 +317,59 @@ async def file_page(request, user, obj, notice='', share=None):
 async def file_detail(object_id: UUID, request: Request, user: User = Depends(console_user),
                       notice: str = Query('', max_length=200)):
     return await file_page(request, user, await objects.metadata(object_id, user), notice)
+
+
+@router.get('/files/{object_id}/rename')
+async def rename_page(object_id: UUID, request: Request, user: User = Depends(console_user),
+                      notice: str = Query('', max_length=200)):
+    obj = await objects.metadata(object_id, user)
+    if obj.deleting:
+        return redirect(f'/files/{object_id}', notice='حذف این فایل در انتظار تکمیل است.')
+    return render(request, 'rename_file.html', **await page_context(user, 'files', file=obj,
+                  prefix=obj.key.rpartition('/')[0], notice=notice))
+
+
+@router.post('/files/{object_id}/rename', dependencies=[Depends(csrf_check)])
+async def rename_file(object_id: UUID, name: str = Form(...), prefix: str = Form(''),
+                      user: User = Depends(console_user)):
+    try:
+        await objects.rename(object_id, ObjectRename(name=name, prefix=prefix), user)
+    except (HTTPException, ValidationError) as exc:
+        if isinstance(exc, HTTPException) and exc.status_code == 404:
+            raise
+        if isinstance(exc, HTTPException) and exc.status_code == 409:
+            message = 'نام تکراری است یا حذف فایل در انتظار تکمیل است.'
+        else:
+            message = 'نام یا مسیر فایل معتبر نیست.'
+        return redirect(f'/files/{object_id}/rename', notice=message)
+    return redirect(f'/files/{object_id}', notice='نام و مسیر فایل به‌روزرسانی شد.')
+
+
+@router.get('/files/{object_id}/delete')
+async def confirm_file_delete(object_id: UUID, request: Request, user: User = Depends(console_user)):
+    obj = await objects.metadata(object_id, user)
+    return render(request, 'confirm_delete.html', **await page_context(user, 'files', kind='file',
+                  item_name=obj.filename, target=f'/files/{obj.id}/delete', can_delete=True,
+                  back_url=f'/files/{obj.id}', files=0, pending=obj.deleting))
+
+
+@router.post('/files/{object_id}/delete', dependencies=[Depends(csrf_check)])
+async def delete_file(object_id: UUID, request: Request, confirm: Literal['delete'] = Form(...),
+                      user: User = Depends(console_user)):
+    obj = await objects.metadata(object_id, user)
+    bucket_id, prefix = obj.bucket_id, obj.key.rpartition('/')[0]
+    try:
+        await objects.delete(object_id, request, user)
+    except (HTTPException, StorageError) as exc:
+        if isinstance(exc, HTTPException) and exc.status_code == 404:
+            raise
+        message = ('پاک‌سازی فایل در پیام‌رسان کامل نشد. برای تکمیل حذف دوباره تلاش کنید.'
+                   if isinstance(exc, HTTPException) and exc.status_code == 502 else
+                   'حذف فایل انجام نشد. تنظیمات و ارتباط فضای ذخیره‌سازی را بررسی کنید.')
+        if isinstance(exc, HTTPException) and (exc.headers or {}).get('X-Deletion-State') == 'destination-required':
+            message = 'مقصد حذف این فایل قدیمی ثبت نشده است. مدیر سرویس باید چت اصلی آن را در تنظیمات مشخص کند.'
+        return redirect(f'/files/{object_id}', notice=message)
+    return redirect(f'/buckets/{bucket_id}', prefix=prefix, notice='فایل حذف شد.')
 
 
 @router.get('/files/{object_id}/preview')
@@ -315,7 +411,7 @@ async def visibility(object_id: UUID, visibility: Literal['private', 'public'] =
 
 
 async def public_object(object_id):
-    obj = await StoredObject.get_or_none(id=object_id, visibility='public')
+    obj = await StoredObject.get_or_none(id=object_id, visibility='public', deleting=False)
     if obj is None or not await User.filter(id=obj.owner_id, status='approved').exists():
         raise HTTPException(404, 'File not found', headers={'Cache-Control': 'no-store'})
     return obj

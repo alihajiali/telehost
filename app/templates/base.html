@@ -1,6 +1,6 @@
 {% from '_icons.html' import icon %}
 <!doctype html>
-<html lang="fa" dir="rtl">
+<html lang="fa" dir="rtl" data-theme="{{ theme }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -25,7 +25,7 @@
   </div>
 </aside>
 <main class="main" id="main-content">
-  <div class="topbar"><div class="topbar-crumb"><span>فضای کار</span>{{ icon('chevron-left', 13) }}<strong>{{ self.title() }}</strong></div><a class="topbar-link" href="/files">{{ icon('search', 17) }}<span>مرور فایل‌ها</span></a></div>
+  <div class="topbar"><div class="topbar-crumb"><span>فضای کار</span>{{ icon('chevron-left', 13) }}<strong>{{ self.title() }}</strong></div><div class="topbar-actions">{% include '_theme_switcher.html' %}<a class="topbar-link" href="/files">{{ icon('search', 17) }}<span>مرور فایل‌ها</span></a></div></div>
   <div class="page-content"><header class="page-header"><div><p class="eyebrow">YOUR PERSONAL CLOUD</p><h1>{% block heading %}{% endblock %}</h1><p class="muted">{% block description %}{% endblock %}</p></div>{% block header_action %}<a href="/upload" class="button primary">{{ icon('plus', 17) }} آپلود فایل</a>{% endblock %}</header>
   {% if notice %}<p class="notice" role="status">{{ icon('check', 18) }}<span>{{ notice }}</span></p>{% endif %}
   {% block content %}{% endblock %}

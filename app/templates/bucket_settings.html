@@ -1,0 +1,9 @@
+{% extends 'base.html' %}
+{% block title %}تنظیمات باکت · {{ bucket.name }}{% endblock %}
+{% block heading %}تنظیمات باکت{% endblock %}
+{% block description %}{{ bucket.name }} · {{ files }} فایل{% endblock %}
+{% block header_action %}<a class="button" href="/buckets/{{ bucket.id }}">{{ icon('folder', 16) }} مرور فایل‌ها</a>{% endblock %}
+{% block content %}
+<section class="panel object-edit-panel"><div class="section-head"><div><h2>تغییر نام باکت</h2><p class="muted">فایل‌ها، شناسه باکت و لینک‌های فایل‌ها با تغییر نام حفظ می‌شوند.</p></div>{{ icon('bucket', 24) }}</div><form class="object-edit-form" method="post" action="/buckets/{{ bucket.id }}/rename"><input type="hidden" name="csrf" value="{{ csrf }}"><label>نام باکت<input name="name" value="{{ bucket.name }}" dir="ltr" pattern="[a-z0-9][a-z0-9-]{1,61}[a-z0-9]" minlength="3" maxlength="63" required></label><p class="muted">۳ تا ۶۳ کاراکتر؛ حروف کوچک انگلیسی، عدد یا خط تیره.</p><div class="actions"><button class="primary">ذخیره نام باکت</button><a class="button" href="/buckets">بازگشت</a></div></form></section>
+<section class="panel delete-settings"><div><h2>حذف باکت</h2><p class="muted">{% if files %}این باکت {{ files }} فایل دارد. ابتدا فایل‌های آن را حذف کنید.{% else %}باکت خالی است و می‌توانید آن را حذف کنید.{% endif %}</p></div>{% if not files %}<a class="button danger" href="/buckets/{{ bucket.id }}/delete">{{ icon('trash', 16) }} حذف باکت</a>{% else %}<a class="button" href="/buckets/{{ bucket.id }}">مرور فایل‌ها</a>{% endif %}</section>
+{% endblock %}
