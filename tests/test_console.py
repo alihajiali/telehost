@@ -19,11 +19,15 @@ class MemoryStorage:
     def __init__(self):
         self.files = {}
         self.deleted = []
+        self.message_keys = {}
+        self.next_message_id = 0
 
     async def upload(self, file, filename, content_type):
         key = str(uuid4())
         self.files[key] = file.read()
-        return RemoteObject(key, len(self.files))
+        self.next_message_id += 1
+        self.message_keys[self.next_message_id] = key
+        return RemoteObject(key, self.next_message_id)
 
     async def download(self, remote_id, target, limit):
         target.write(self.files[remote_id])
@@ -31,6 +35,8 @@ class MemoryStorage:
 
     async def delete(self, message_id):
         self.deleted.append(message_id)
+        key = self.message_keys.pop(message_id, None)
+        self.files.pop(key, None)
 
 
 class ConsoleCase(unittest.IsolatedAsyncioTestCase):
@@ -81,6 +87,7 @@ class ConsoleTest(ConsoleCase):
     async def test_pages_are_separate_and_admin_access_is_enforced(self):
         self.assertEqual((await self.client.get('/')).status_code, 303)
         await self.login('alice')
+        await self.api_bucket()
         for path, marker in [('/', 'جریان آپلودها'), ('/buckets', 'ساخت باکت'), ('/files', 'این پوشه هنوز'),
                              ('/upload', 'name="file"'), ('/analytics', 'آخرین آپلودهای شما')]:
             page = await self.client.get(path)
@@ -168,10 +175,9 @@ class ConsoleTest(ConsoleCase):
         self.assertNotEqual(other, first)
         empty = await self.api_bucket('empty-bucket')
         self.assertEqual((await self.client.delete('/api/v1/buckets/' + empty, headers=self.headers())).status_code, 204)
-        default = (await self.client.get('/api/v1/buckets', headers=self.headers())).json()
-        default_id = next(item['id'] for item in default if item['name'] == 'default')
-        self.assertEqual((await self.client.delete('/api/v1/buckets/' + default_id, headers=self.headers())).status_code, 409)
-        self.assertEqual((await self.client.patch('/api/v1/buckets/' + default_id, headers=self.headers(), json={'name': 'changed'})).status_code, 409)
+        default_id = await self.api_bucket('default')
+        self.assertEqual((await self.client.patch('/api/v1/buckets/' + default_id, headers=self.headers(), json={'name': 'changed'})).status_code, 200)
+        self.assertEqual((await self.client.delete('/api/v1/buckets/' + default_id, headers=self.headers())).status_code, 204)
         response = await self.client.get('/api/v1/objects?bucket_id=' + second, headers=self.headers())
         self.assertEqual(len(response.json()), 1)
         self.assertEqual(response.json()[0]['bucket_id'], second)
@@ -308,7 +314,7 @@ class ConsoleTest(ConsoleCase):
         response = await self.client.post(f'/buckets/{bucket.id}/rename', data={'csrf': csrf, 'name': 'renamed'})
         self.assertEqual(response.status_code, 303)
         self.assertIn('renamed', (await self.client.get('/buckets')).text)
-        response = await self.client.post(f'/buckets/{bucket.id}/delete', data={'csrf': csrf})
+        response = await self.client.post(f'/buckets/{bucket.id}/delete', data={'csrf': csrf, 'confirm': 'delete'})
         self.assertEqual(response.headers['location'].split('?')[0], '/buckets')
         self.assertFalse(await Bucket.filter(id=bucket.id).exists())
 
