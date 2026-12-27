@@ -11,7 +11,7 @@ services:
       PORT: "8000"
       DATABASE_URL: ${DOCKER_DATABASE_URL:?Set DOCKER_DATABASE_URL in .env}
     ports:
-      - "127.0.0.1:${PORT:-8000}:8000"
+      - "${HTTP_PORT:-8030}:8000"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     security_opt:

@@ -8,6 +8,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file='.env', extra='ignore', hide_input_in_errors=True)
     storage_backend: Literal['telegram', 'bale'] = 'telegram'
+    bot_token: SecretStr
+    chat_id: str = Field(min_length=1)
+    bot_proxy_url: Optional[SecretStr] = None
+    # Optional credentials for reading files from a previous backend.
     telegram_bot_token: Optional[SecretStr] = None
     telegram_proxy_url: Optional[SecretStr] = None
     telegram_chat_id: Optional[str] = None
@@ -23,7 +27,7 @@ class Settings(BaseSettings):
     host: str = '127.0.0.1'
     port: int = 8000
 
-    @field_validator('telegram_proxy_url', 'bale_proxy_url')
+    @field_validator('bot_proxy_url', 'telegram_proxy_url', 'bale_proxy_url')
     @classmethod
     def validate_proxy(cls, value):
         if value is not None:
@@ -41,10 +45,7 @@ class Settings(BaseSettings):
         return value
 
     @model_validator(mode='after')
-    def validate_selected_backend(self):
-        token = getattr(self, f'{self.storage_backend}_bot_token')
-        chat_id = getattr(self, f'{self.storage_backend}_chat_id')
-        if token is None or not token.get_secret_value().strip() or not chat_id or not chat_id.strip():
-            prefix = self.storage_backend.upper()
-            raise ValueError(f'{prefix}_BOT_TOKEN and {prefix}_CHAT_ID are required for STORAGE_BACKEND={self.storage_backend}')
+    def validate_bot_credentials(self):
+        if not self.bot_token.get_secret_value().strip() or not self.chat_id.strip():
+            raise ValueError('BOT_TOKEN and CHAT_ID must not be empty')
         return self
