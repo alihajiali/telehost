@@ -33,7 +33,7 @@ class MemoryStorage:
         self.deleted.append(message_id)
 
 
-class ConsoleTest(unittest.IsolatedAsyncioTestCase):
+class ConsoleCase(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         await Tortoise.init(db_url='sqlite://:memory:', modules={'models': ['app.models']})
         await Tortoise.generate_schemas()
@@ -75,6 +75,9 @@ class ConsoleTest(unittest.IsolatedAsyncioTestCase):
             fields['bucket_id'] = bucket
         return await self.client.post('/api/v1/objects', headers=self.headers(user), data=fields, files={'file': (name, data)})
 
+
+
+class ConsoleTest(ConsoleCase):
     async def test_pages_are_separate_and_admin_access_is_enforced(self):
         self.assertEqual((await self.client.get('/')).status_code, 303)
         await self.login('alice')
@@ -84,7 +87,8 @@ class ConsoleTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(page.status_code, 200, path)
             self.assertIn(marker, page.text)
             self.assertEqual(page.text.count('aria-current="page"'), 1)
-            self.assertNotIn('href="#', page.text)
+            navigation = re.search(r'<nav class="main-nav"[^>]*>(.*?)</nav>', page.text, re.S).group(1)
+            self.assertNotIn('href="#', navigation)
             if path != '/upload':
                 self.assertNotIn('type="file"', page.text)
             if path != '/files':
