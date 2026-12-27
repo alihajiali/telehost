@@ -12,6 +12,7 @@ class ObjectInfo(BaseModel):
     key: str
     filename: str
     content_type: str
+    backend: str
     size: int
     sha256: str
     download_url: str

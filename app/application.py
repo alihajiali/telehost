@@ -13,7 +13,7 @@ from app.api.auth import router as auth_router, admin_router
 from app.database import initialize_database
 from app.config import Settings
 from app.storage.base import StorageError
-from app.storage.telegram import TelegramStorage
+from app.storage.factory import create_storages
 
 
 def create_app(settings: Optional[Settings] = None, storage=None) -> FastAPI:
@@ -25,7 +25,10 @@ def create_app(settings: Optional[Settings] = None, storage=None) -> FastAPI:
         try:
             await initialize_database(config)
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=300, connect=30)) as session:
-                app.state.storage = storage or TelegramStorage(session, config.telegram_bot_token.get_secret_value(), config.telegram_chat_id, config.telegram_proxy_url.get_secret_value() if config.telegram_proxy_url else None)
+                app.state.storages = create_storages(session, config)
+                if storage is not None:
+                    app.state.storages[config.storage_backend] = storage
+                app.state.storage = app.state.storages[config.storage_backend]
                 yield
         finally:
             await Tortoise.close_connections()

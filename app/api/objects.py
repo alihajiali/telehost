@@ -53,6 +53,7 @@ async def upload(request: Request, file: UploadFile = File(...), prefix: str = F
         try:
             return await StoredObject.create(
                 id=object_id, owner_id=user.id, key=key, filename=filename, content_type=content_type,
+                backend=settings.storage_backend,
                 size=size, sha256=digest.hexdigest(), remote_id=remote.file_id,
                 remote_message_id=remote.message_id,
                 download_url=f'{settings.public_base_url.rstrip("/")}/api/v1/objects/{object_id}/content',
@@ -61,7 +62,7 @@ async def upload(request: Request, file: UploadFile = File(...), prefix: str = F
             try:
                 await request.app.state.storage.delete(remote.message_id)
             except StorageError:
-                logging.getLogger(__name__).error('Failed to clean up Telegram message %s', remote.message_id)
+                logging.getLogger(__name__).error('Failed to clean up remote message %s', remote.message_id)
             if isinstance(exc, IntegrityError):
                 raise HTTPException(409, 'Object key already exists') from exc
             raise
@@ -83,9 +84,12 @@ async def metadata(object_id: UUID, user: User = Depends(current_user)):
 
 
 async def content(request: Request, obj: StoredObject):
+    backend = request.app.state.storages.get(obj.backend)
+    if backend is None:
+        raise HTTPException(503, f'Storage backend {obj.backend} is not configured')
     target = SpooledTemporaryFile(max_size=1024 * 1024)
     try:
-        await request.app.state.storage.download(obj.remote_id, target, request.app.state.settings.max_file_bytes)
+        await backend.download(obj.remote_id, target, request.app.state.settings.max_file_bytes)
         digest = hashlib.sha256()
         size = 0
         while chunk := target.read(64 * 1024):
