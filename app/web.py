@@ -3,6 +3,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import secrets
 from uuid import UUID
+from typing import Optional, Literal
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import RedirectResponse
@@ -11,9 +13,10 @@ from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
 from tortoise.functions import Count, Sum
 
-from app.api import auth, objects
-from app.models import StoredObject, User
-from app.schemas import LoginCredentials, Registration, UserStatusUpdate
+from app.api import auth, objects, buckets
+from app.browsing import browse_bucket, normalize_prefix
+from app.models import Bucket, StoredObject, User
+from app.schemas import BucketCreate, LoginCredentials, Registration, UserStatusUpdate, VisibilityUpdate
 from app.security import current_user
 from app.storage.base import StorageError
 
@@ -30,6 +33,7 @@ def human_size(value):
 
 
 templates.env.filters['size'] = human_size
+templates.env.globals['browse_url'] = lambda bucket_id, **params: f'/buckets/{bucket_id}' + ('?' + urlencode(params) if params else '')
 
 
 def secure(request):
@@ -104,14 +108,25 @@ async def logout(user: User = Depends(console_user)):
     return response
 
 
-@router.get('/')
-async def dashboard(request: Request, user: User = Depends(console_user),
-                    q: str = Query('', max_length=200), page: int = Query(1, ge=1),
-                    users_page: int = Query(1, ge=1, le=1000000),
-                    notice: str = Query('', max_length=200)):
-    owned = StoredObject.filter(owner_id=user.id)
-    scope = StoredObject.all() if user.is_admin else owned
-    totals = await scope.annotate(files=Count('id'), volume=Sum('size')).values('files', 'volume')
+async def console_admin(user: User = Depends(console_user)):
+    if not user.is_admin:
+        raise HTTPException(403, 'Administrator access required')
+    return user
+
+
+def redirect(path, **params):
+    return RedirectResponse(path + ('?' + urlencode(params) if params else ''), status_code=303)
+
+
+async def page_context(user, active, **context):
+    return dict(user=user, active=active,
+                pending_count=await User.filter(status='pending').count() if user.is_admin else 0,
+                **context)
+
+
+async def storage_stats(user):
+    scope = StoredObject.all() if user.is_admin else StoredObject.filter(owner_id=user.id)
+    totals = (await scope.annotate(files=Count('id'), volume=Sum('size')).values('files', 'volume'))[0]
     recent = await scope.filter(created_at__gte=datetime.now(timezone.utc) - timedelta(days=7)).count()
     today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
     activity = []
@@ -125,39 +140,117 @@ async def dashboard(request: Request, user: User = Depends(console_user),
     for index, day in enumerate(activity):
         day.update(x=55 + index * 80, height=round(day['volume'] / (peak or 1) * 138, 2))
     backends = await scope.annotate(volume=Sum('size'), files=Count('id')).group_by('backend').values('backend', 'volume', 'files')
-    files_query = owned.filter(key__icontains=q)
-    total_files = await files_query.count()
-    files = await files_query.order_by('-created_at', '-id').offset((page - 1) * 25).limit(25)
-    pending, users, leaderboard, latest = [], [], [], []
-    user_page = users_page
-    user_count = 0
+    return dict(stats=totals, recent=recent, activity=activity, peak=peak, backends=backends,
+                bucket_count=await Bucket.filter(owner_id=user.id).count(),
+                user_count=await User.all().count() if user.is_admin else 0)
+
+
+@router.get('/')
+async def dashboard(request: Request, user: User = Depends(console_user)):
+    await buckets.default_bucket(user)
+    return render(request, 'dashboard.html', **await page_context(user, 'overview', **await storage_stats(user)))
+
+
+@router.get('/analytics')
+async def analytics(request: Request, user: User = Depends(console_user)):
+    scope = StoredObject.all() if user.is_admin else StoredObject.filter(owner_id=user.id)
+    leaderboard = []
     if user.is_admin:
-        pending = await User.filter(status='pending').order_by('created_at').limit(50)
-        user_count = await User.all().count()
-        users = await User.all().order_by('-created_at').offset((user_page - 1) * 25).limit(25)
-        leaderboard = await StoredObject.all().annotate(volume=Sum('size'), files=Count('id')).group_by('owner_id').order_by('-volume').limit(10).values('owner_id', 'volume', 'files')
-        latest = await StoredObject.all().order_by('-created_at').limit(10)
-    owner_ids = {row['owner_id'] for row in leaderboard} | {obj.owner_id for obj in latest} | {u.id for u in users}
+        leaderboard = await scope.annotate(volume=Sum('size'), files=Count('id')).group_by('owner_id').order_by('-volume').limit(10).values('owner_id', 'volume', 'files')
+    latest = await scope.order_by('-created_at').limit(10)
+    owner_ids = {row['owner_id'] for row in leaderboard} | {obj.owner_id for obj in latest}
     names = {u.id: u.username for u in await User.filter(id__in=list(owner_ids))} if owner_ids else {}
-    usage = await StoredObject.filter(owner_id__in=[u.id for u in users]).annotate(volume=Sum('size'), files=Count('id')).group_by('owner_id').values('owner_id', 'volume', 'files') if users else []
-    return render(request, 'dashboard.html', user=user, stats=totals[0], recent=recent, files=files,
-                  q=q, page=page, total_files=total_files, pending=pending, users=users,
-                  user_count=user_count, user_page=user_page, usage={row['owner_id']: row for row in usage},
-                  pending_count=await User.filter(status='pending').count() if user.is_admin else 0,
-                  leaderboard=leaderboard, latest=latest, names=names, notice=notice,
-                  activity=activity, peak=peak, backends=backends,
-                  max_file_bytes=request.app.state.settings.max_file_bytes)
+    return render(request, 'analytics.html', **await page_context(user, 'analytics',
+                  leaderboard=leaderboard, latest=latest, names=names, **await storage_stats(user)))
+
+
+@router.get('/buckets')
+async def bucket_list(request: Request, user: User = Depends(console_user),
+                      notice: str = Query('', max_length=200), page: int = Query(1, ge=1)):
+    await buckets.default_bucket(user)
+    query = Bucket.filter(owner_id=user.id)
+    total = await query.count()
+    owned = await query.order_by('name').offset((page - 1) * 24).limit(24)
+    usage = await StoredObject.filter(owner_id=user.id, bucket_id__in=[b.id for b in owned]).annotate(
+        volume=Sum('size'), files=Count('id')).group_by('bucket_id').values('bucket_id', 'volume', 'files') if owned else []
+    return render(request, 'buckets.html', **await page_context(user, 'buckets', buckets=owned,
+                  usage={row['bucket_id']: row for row in usage}, total=total, page=page, notice=notice))
+
+
+@router.post('/buckets', dependencies=[Depends(csrf_check)])
+async def create_bucket(name: str = Form(...), user: User = Depends(console_user)):
+    try:
+        bucket = await buckets.create_bucket(BucketCreate(name=name), user)
+    except (HTTPException, ValidationError) as exc:
+        message = exc.detail if isinstance(exc, HTTPException) else 'نام باکت باید ۳ تا ۶۳ کاراکتر و شامل حروف کوچک انگلیسی، عدد یا خط تیره باشد.'
+        return redirect('/buckets', notice=message)
+    return redirect(f'/buckets/{bucket.id}')
+
+
+async def browser_page(request, user, bucket, active, prefix, q, page, notice):
+    owned = await Bucket.filter(owner_id=user.id).order_by('name')
+    context = await browse_bucket(bucket, user, prefix, q, page)
+    return render(request, 'files.html', **await page_context(user, active, bucket=bucket,
+                  buckets=owned, notice=notice, **context))
+
+
+@router.get('/files')
+async def file_list(request: Request, user: User = Depends(console_user), bucket_id: Optional[UUID] = None,
+                    prefix: str = Query('', max_length=700), q: str = Query('', max_length=200),
+                    page: int = Query(1, ge=1), notice: str = Query('', max_length=200)):
+    bucket = await buckets.owned_bucket(bucket_id, user) if bucket_id else await buckets.default_bucket(user)
+    return await browser_page(request, user, bucket, 'files', prefix, q, page, notice)
+
+
+@router.get('/buckets/{bucket_id}')
+async def bucket_page(bucket_id: UUID, request: Request, user: User = Depends(console_user),
+                      prefix: str = Query('', max_length=700), q: str = Query('', max_length=200),
+                      page: int = Query(1, ge=1), notice: str = Query('', max_length=200)):
+    return await browser_page(request, user, await buckets.owned_bucket(bucket_id, user), 'buckets', prefix, q, page, notice)
+
+
+@router.post('/buckets/{bucket_id}/rename', dependencies=[Depends(csrf_check)])
+async def rename_bucket(bucket_id: UUID, name: str = Form(...), user: User = Depends(console_user)):
+    try:
+        await buckets.rename_bucket(bucket_id, BucketCreate(name=name), user)
+    except (HTTPException, ValidationError) as exc:
+        if isinstance(exc, HTTPException) and exc.status_code == 404:
+            raise
+        return redirect(f'/buckets/{bucket_id}', notice=exc.detail if isinstance(exc, HTTPException) else 'نام باکت معتبر نیست.')
+    return redirect(f'/buckets/{bucket_id}', notice='نام باکت تغییر کرد.')
+
+
+@router.post('/buckets/{bucket_id}/delete', dependencies=[Depends(csrf_check)])
+async def delete_bucket(bucket_id: UUID, user: User = Depends(console_user)):
+    try:
+        await buckets.delete_bucket(bucket_id, user)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise
+        return redirect(f'/buckets/{bucket_id}', notice=exc.detail)
+    return redirect('/buckets', notice='باکت خالی حذف شد.')
+
+
+@router.get('/upload')
+async def upload_page(request: Request, user: User = Depends(console_user), bucket_id: Optional[UUID] = None,
+                      prefix: str = Query('', max_length=700), notice: str = Query('', max_length=200)):
+    selected = await buckets.owned_bucket(bucket_id, user) if bucket_id else await buckets.default_bucket(user)
+    return render(request, 'upload.html', **await page_context(user, 'upload',
+                  buckets=await Bucket.filter(owner_id=user.id).order_by('name'), selected=selected,
+                  prefix=normalize_prefix(prefix), notice=notice, max_file_bytes=request.app.state.settings.max_file_bytes))
 
 
 @router.post('/upload', dependencies=[Depends(csrf_check)])
-async def upload(request: Request, user: User = Depends(console_user), file: UploadFile = File(...), prefix: str = Form('')):
-    from urllib.parse import urlencode
+async def upload(request: Request, user: User = Depends(console_user), file: UploadFile = File(...),
+                 prefix: str = Form(''), bucket_id: Optional[UUID] = Form(None),
+                 visibility: Literal['private', 'public'] = Form('private')):
+    selected = await buckets.owned_bucket(bucket_id, user) if bucket_id else await buckets.default_bucket(user)
     try:
-        await objects.upload(request, file, prefix, None, user)
-        message = 'فایل با موفقیت آپلود شد.'
+        obj = await objects.upload(request, file, prefix, None, user, selected.id, visibility)
     except (HTTPException, StorageError) as exc:
         message = str(exc.detail) if isinstance(exc, HTTPException) else 'ارتباط با فضای ذخیره‌سازی ناموفق بود. دوباره تلاش کنید.'
-    return RedirectResponse('/?' + urlencode({'notice': message}), status_code=303)
+        return redirect('/upload', bucket_id=selected.id, notice=message)
+    return redirect(f'/buckets/{selected.id}', prefix=obj.key.rpartition('/')[0], notice='فایل با موفقیت آپلود شد.')
 
 
 @router.get('/files/{object_id}/download')
@@ -165,13 +258,46 @@ async def download(object_id: UUID, request: Request, user: User = Depends(conso
     return await objects.download(object_id, request, user)
 
 
-@router.post('/users/{user_id}/status', dependencies=[Depends(csrf_check)])
-async def change_status(user_id: UUID, status: str = Form(...), user: User = Depends(console_user)):
-    if not user.is_admin:
-        raise HTTPException(403, 'Administrator access required')
+@router.get('/files/{object_id}')
+async def file_detail(object_id: UUID, request: Request, user: User = Depends(console_user),
+                      notice: str = Query('', max_length=200)):
+    obj = await objects.metadata(object_id, user)
+    bucket = await buckets.owned_bucket(obj.bucket_id, user)
+    return render(request, 'file_detail.html', **await page_context(user, 'files',
+                  file=obj, bucket=bucket, notice=notice, prefix=obj.key.rpartition('/')[0]))
+
+
+@router.post('/files/{object_id}/visibility', dependencies=[Depends(csrf_check)])
+async def visibility(object_id: UUID, visibility: Literal['private', 'public'] = Form(...), user: User = Depends(console_user)):
+    await objects.change_visibility(object_id, VisibilityUpdate(visibility=visibility), user)
+    return redirect(f'/files/{object_id}', notice='سطح دسترسی فایل تغییر کرد.')
+
+
+@router.get('/public/{object_id}')
+async def public_download(object_id: UUID, request: Request):
+    obj = await StoredObject.get_or_none(id=object_id, visibility='public')
+    if obj is None or not await User.filter(id=obj.owner_id, status='approved').exists():
+        raise HTTPException(404, 'File not found', headers={'Cache-Control': 'no-store'})
+    return await objects.content(request, obj)
+
+
+@router.get('/admin/users')
+async def users_page(request: Request, user: User = Depends(console_admin), page: int = Query(1, ge=1),
+                     status: Literal['all', 'pending', 'approved', 'rejected', 'suspended'] = 'all'):
+    query = User.all() if status == 'all' else User.filter(status=status)
+    total = await query.count()
+    users = await query.order_by('-created_at', '-id').offset((page - 1) * 25).limit(25)
+    usage = await StoredObject.filter(owner_id__in=[u.id for u in users]).annotate(
+        volume=Sum('size'), files=Count('id')).group_by('owner_id').values('owner_id', 'volume', 'files') if users else []
+    return render(request, 'users.html', **await page_context(user, 'users', users=users,
+                  usage={row['owner_id']: row for row in usage}, total=total, page=page, status=status))
+
+
+@router.post('/admin/users/{user_id}/status', dependencies=[Depends(csrf_check)])
+async def change_status(user_id: UUID, status: str = Form(...), user: User = Depends(console_admin)):
     try:
         body = UserStatusUpdate(status=status)
     except ValidationError:
         raise HTTPException(422, 'Invalid account status')
     await auth.change_status(user_id, body, user)
-    return RedirectResponse('/#users', status_code=303)
+    return redirect('/admin/users')
