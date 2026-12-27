@@ -9,6 +9,8 @@ from fastapi.responses import JSONResponse
 from tortoise import Tortoise
 
 from app.api.objects import router
+from app.api.auth import router as auth_router, admin_router
+from app.database import initialize_database
 from app.config import Settings
 from app.storage.base import StorageError
 from app.storage.telegram import TelegramStorage
@@ -18,12 +20,10 @@ def create_app(settings: Optional[Settings] = None, storage=None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app):
         config = settings or Settings()
-        if not config.api_key.get_secret_value():
-            raise ValueError('API_KEY must not be empty')
         app.state.settings = config
         await Tortoise.init(db_url=config.database_url, modules={'models': ['app.models']})
         try:
-            await Tortoise.generate_schemas(safe=True)
+            await initialize_database(config)
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=300, connect=30)) as session:
                 app.state.storage = storage or TelegramStorage(session, config.telegram_bot_token.get_secret_value(), config.telegram_chat_id, config.telegram_proxy_url.get_secret_value() if config.telegram_proxy_url else None)
                 yield
@@ -31,6 +31,8 @@ def create_app(settings: Optional[Settings] = None, storage=None) -> FastAPI:
             await Tortoise.close_connections()
 
     app = FastAPI(title='Telehost', version='0.1.0', lifespan=lifespan)
+    app.include_router(auth_router)
+    app.include_router(admin_router)
     app.include_router(router)
 
     @app.get('/health', include_in_schema=False)
