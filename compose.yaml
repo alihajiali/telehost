@@ -9,6 +9,7 @@ services:
     environment:
       HOST: 0.0.0.0
       PORT: "8000"
+      PUBLIC_BASE_URL: https://telehost.borna-dev.ir
       DATABASE_URL: ${DOCKER_DATABASE_URL:?Set DOCKER_DATABASE_URL in .env}
     ports:
       - "${HTTP_PORT:-8030}:8000"
