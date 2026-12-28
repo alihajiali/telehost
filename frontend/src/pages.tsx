@@ -6,7 +6,7 @@ import { api, mutate } from './api';
 import { date, filePrefix, folderUrl, size } from './utils';
 import { FileIcon, PreviewViewer, SelectField, Spinner } from './components';
 
-export function DriveLogo(){return <img src="/brand-mark.svg" width="35" height="35" alt="" aria-hidden="true"/>;}
+export function DriveLogo(){return <img src="/brand-mark.svg?v=2" width="35" height="35" alt="" aria-hidden="true"/>;}
 export function AuthView({onLogin,theme,setTheme}:{onLogin:(user:User)=>void;theme:Theme;setTheme:(theme:Theme)=>void}) {
  const navigate=useNavigate(),register=location.pathname==='/register';
  const [username,setUsername]=useState(''),[password,setPassword]=useState(''),[error,setError]=useState(''),[success,setSuccess]=useState(''),[busy,setBusy]=useState(false);

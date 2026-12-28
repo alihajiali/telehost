@@ -1,11 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="نشان برنا درایو">
-  <defs>
-    <linearGradient id="ground" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#4069e8"/><stop offset="1" stop-color="#263eb8"/></linearGradient>
-    <linearGradient id="leaf" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#7ee6d0"/><stop offset="1" stop-color="#4ccac7"/></linearGradient>
-  </defs>
-  <rect x="2" y="2" width="60" height="60" rx="17" fill="url(#ground)"/>
-  <path d="M14 25a6 6 0 0 1 6-6h10l4 5h10a6 6 0 0 1 6 6v14a6 6 0 0 1-6 6H20a6 6 0 0 1-6-6Z" fill="#fff"/>
-  <path d="M20 33h24v10H20z" fill="#dce7ff"/>
-  <path d="M25 36h12a5 5 0 0 1 0 10H25V36Zm10 0a5 5 0 0 1 0 10" fill="none" stroke="#3559d6" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="44" cy="18" r="5" fill="url(#leaf)"/>
+  <rect x="2" y="2" width="60" height="60" rx="17" fill="#fff" stroke="#e7edf6" stroke-width="2"/>
+  <path d="M13 25a7 7 0 0 1 7-7h9l5 6h12a7 7 0 0 1 7 7v4H13Z" fill="#fbbc35"/>
+  <path d="M13 31h9v12a6 6 0 0 0 6 6H14a7 7 0 0 1-7-7v-4a7 7 0 0 1 6-7Z" fill="#38b982"/>
+  <path d="M20 31h33v13a7 7 0 0 1-7 7H20a7 7 0 0 1-7-7V38a7 7 0 0 1 7-7Z" fill="#4988f5"/>
+  <path d="M25 36h12a4 4 0 0 1 0 8H25V36Zm9 0a4 4 0 0 1 0 8" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="47" cy="19" r="6" fill="#f46d6b"/>
 </svg>
