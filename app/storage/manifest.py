@@ -3,9 +3,19 @@ import json
 from app.storage.base import StorageError
 
 MANIFEST_PREFIX = 'telehost:chunks:v1:'
+BALE_ENCODED_PREFIX = 'telehost:bale:aes-ctr:v1:'
 
 
 def object_message_ids(remote_id, message_id):
+    if remote_id.startswith(BALE_ENCODED_PREFIX):
+        try:
+            key, nonce, remote_id = remote_id[len(BALE_ENCODED_PREFIX):].split(':', 2)
+            if len(key) != 64 or len(nonce) != 32 or not remote_id:
+                raise ValueError
+            bytes.fromhex(key)
+            bytes.fromhex(nonce)
+        except ValueError as exc:
+            raise StorageError('Invalid Bale encoded file manifest; cannot safely delete remote messages') from exc
     if not remote_id.startswith(MANIFEST_PREFIX):
         return [message_id]
     try:

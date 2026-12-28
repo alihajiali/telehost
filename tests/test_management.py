@@ -237,6 +237,8 @@ class ManagementTest(ConsoleCase):
                          ['telehost-part-0001-of-0002.bin', 'telehost-part-0002-of-0002.bin'])
         self.assertEqual(chunked.chat_id, '-100123')
         self.assertEqual(object_message_ids(chunked.file_id, chunked.message_id), [1, 2])
+        encoded_id = 'telehost:bale:aes-ctr:v1:' + 'ab' * 32 + ':' + 'cd' * 16 + ':' + chunked.file_id
+        self.assertEqual(object_message_ids(encoded_id, chunked.message_id), [1, 2])
         self.app.state.storage.upload = AsyncMock(return_value=chunked)
         obj = (await self.api_upload()).json()
         self.assertEqual((await StoredObject.get(id=obj['id'])).remote_chat_id, '-100123')

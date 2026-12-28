@@ -36,7 +36,16 @@ class BotAPIStorage:
                     # A retry after an interrupted request may find a message already removed.
                     return True
                 if response.status != 200 or not isinstance(payload, dict) or not payload.get('ok') or 'result' not in payload:
-                    raise StorageError(f'{self.name} request failed')
+                    code = payload.get('error_code') if isinstance(payload, dict) else None
+                    description = payload.get('description') if isinstance(payload, dict) else None
+                    logging.getLogger(__name__).warning('%s %s failed: HTTP %s, code %s, description %r',
+                                                        self.name, method, response.status, code, description)
+                    detail = f'HTTP {response.status}'
+                    if isinstance(code, int):
+                        detail += f', API {code}'
+                    if response.status == 413 or code == 413:
+                        detail += ' (file part exceeds messenger limit)'
+                    raise StorageError(f'{self.name} {method} failed ({detail})')
                 return payload['result']
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
             raise StorageError(f'{self.name} is unavailable') from exc
