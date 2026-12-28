@@ -13,6 +13,9 @@ class ObjectInfo(BaseModel):
     visibility: Literal['private', 'public']
     public_url: Optional[str]
     deleting: bool
+    starred: bool
+    trashed_at: Optional[datetime]
+    opened_at: Optional[datetime]
     key: str
     filename: str
     content_type: str
@@ -48,6 +51,23 @@ class ObjectRename(BaseModel):
     model_config = ConfigDict(extra='forbid')
     name: str = Field(min_length=1, max_length=255)
     prefix: Optional[str] = Field(default=None, max_length=698)
+    bucket_id: Optional[UUID] = None
+
+
+class StarUpdate(BaseModel):
+    starred: bool
+
+
+class TrashUpdate(BaseModel):
+    trashed: bool
+
+
+class FolderCreate(BaseModel):
+    prefix: str = Field(min_length=1, max_length=698)
+
+
+class FolderRename(FolderCreate):
+    new_prefix: str = Field(min_length=1, max_length=698)
 
 
 class PresignRequest(BaseModel):

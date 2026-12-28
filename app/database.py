@@ -26,6 +26,12 @@ async def initialize_database(config):
             await connection.execute_query('ALTER TABLE `objects` ADD COLUMN `delete_message_ids` JSON NULL')
         if 'remote_chat_id' not in columns:
             await connection.execute_query('ALTER TABLE `objects` ADD COLUMN `remote_chat_id` VARCHAR(255) NULL')
+        if 'starred' not in columns:
+            await connection.execute_query('ALTER TABLE `objects` ADD COLUMN `starred` BOOL NOT NULL DEFAULT 0')
+        if 'trashed_at' not in columns:
+            await connection.execute_query('ALTER TABLE `objects` ADD COLUMN `trashed_at` DATETIME(6) NULL')
+        if 'opened_at' not in columns:
+            await connection.execute_query('ALTER TABLE `objects` ADD COLUMN `opened_at` DATETIME(6) NULL')
         user_columns = await connection.execute_query_dict('SHOW COLUMNS FROM `users`')
         if not any(row['Field'] == 'token_version' for row in user_columns):
             await connection.execute_query('ALTER TABLE `users` ADD COLUMN `token_version` INT NOT NULL DEFAULT 0')

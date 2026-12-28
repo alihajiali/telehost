@@ -21,6 +21,9 @@ class StoredObject(models.Model):
     visibility = fields.CharField(max_length=7, default='private')
     share_version = fields.IntField(default=0)
     deleting = fields.BooleanField(default=False)
+    starred = fields.BooleanField(default=False)
+    trashed_at = fields.DatetimeField(null=True)
+    opened_at = fields.DatetimeField(null=True)
     delete_message_ids = fields.JSONField(null=True)
     key = fields.CharField(max_length=700)
     filename = fields.CharField(max_length=255)
@@ -36,7 +39,7 @@ class StoredObject(models.Model):
 
     @property
     def public_url(self):
-        if self.visibility != 'public':
+        if self.visibility != 'public' or self.trashed_at or self.deleting:
             return None
         return self.download_url.split('/api/v1/objects/')[0].rstrip('/') + f'/public/{self.id}'
 
@@ -56,3 +59,15 @@ class User(models.Model):
 
     class Meta:
         table = 'users'
+
+
+class Folder(models.Model):
+    id = fields.UUIDField(primary_key=True)
+    owner_id = fields.UUIDField(index=True)
+    bucket = fields.ForeignKeyField('models.Bucket', related_name='folders', on_delete=fields.CASCADE)
+    prefix = fields.CharField(max_length=698)
+    created_at = fields.DatetimeField(auto_now_add=True)
+
+    class Meta:
+        table = 'folders'
+        unique_together = (('bucket', 'prefix'),)

@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import logging
 import re
+from datetime import datetime, timezone
 from tempfile import SpooledTemporaryFile
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
@@ -20,7 +21,7 @@ from app.models import StoredObject, User
 from app.models import Bucket
 from app.api.buckets import default_bucket, owned_bucket
 from app.security import current_user
-from app.schemas import DownloadRequest, ObjectInfo, ObjectRename, VisibilityUpdate
+from app.schemas import DownloadRequest, ObjectInfo, ObjectRename, VisibilityUpdate, StarUpdate, TrashUpdate
 from app.storage.base import StorageError
 from app.storage.bot_api import BotAPIStorage
 from app.storage.manifest import object_message_ids
@@ -95,12 +96,17 @@ async def upload(request: Request, file: UploadFile = File(...), prefix: str = F
 
 
 @router.get('/objects', response_model=list[ObjectInfo])
-async def list_objects(prefix: str = '', limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0), user: User = Depends(current_user), bucket_id: Optional[UUID] = None):
-    query = StoredObject.filter(owner_id=user.id, key__startswith=prefix)
+async def list_objects(prefix: str = '', limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0), user: User = Depends(current_user), bucket_id: Optional[UUID] = None,
+                       q: str = Query('', max_length=200), view: Literal['all', 'recent', 'starred', 'shared', 'trash', 'storage'] = 'all'):
+    query = StoredObject.filter(owner_id=user.id, key__startswith=prefix, key__icontains=q)
+    query = query.filter(trashed_at__not_isnull=True) if view == 'trash' else query.filter(trashed_at=None)
+    if view == 'starred': query = query.filter(starred=True)
+    if view == 'shared': query = query.filter(visibility='public')
     if bucket_id:
         await owned_bucket(bucket_id, user)
         query = query.filter(bucket_id=bucket_id)
-    return await query.order_by('key', 'id').offset(offset).limit(limit)
+    order = '-size' if view == 'storage' else '-created_at' if view == 'recent' else 'key'
+    return await query.order_by(order, 'id').offset(offset).limit(limit)
 
 
 @router.get('/objects/{object_id}', response_model=ObjectInfo)
@@ -117,19 +123,43 @@ async def rename(object_id: UUID, body: ObjectRename, user: User = Depends(curre
         obj = await StoredObject.filter(id=object_id, owner_id=user.id).using_db(connection).select_for_update().first()
         if obj is None:
             raise HTTPException(404, 'Object not found')
-        if obj.deleting:
+        if obj.deleting or obj.trashed_at:
             raise HTTPException(409, 'Object deletion is pending; retry deletion first')
         prefix = obj.key.rpartition('/')[0] if body.prefix is None else body.prefix
         key = make_key(prefix, body.name)
-        if obj.key == key:
+        target_bucket = obj.bucket_id
+        if body.bucket_id is not None:
+            target_bucket = (await owned_bucket(body.bucket_id, user)).id
+        if obj.key == key and obj.bucket_id == target_bucket:
             return obj
         obj.key, obj.filename = key, body.name
+        obj.bucket_id = target_bucket
         obj.content_type = file_media_type(body.name)
         obj.share_version += 1
         try:
-            await obj.save(using_db=connection, update_fields=['key', 'filename', 'content_type', 'share_version'])
+            await obj.save(using_db=connection, update_fields=['bucket_id', 'key', 'filename', 'content_type', 'share_version'])
         except IntegrityError:
             raise HTTPException(409, 'Object key already exists')
+    return obj
+
+
+@router.patch('/objects/{object_id}/star', response_model=ObjectInfo)
+async def star(object_id: UUID, body: StarUpdate, user: User = Depends(current_user)):
+    obj = await metadata(object_id, user)
+    obj.starred = body.starred
+    await obj.save(update_fields=['starred'])
+    return obj
+
+
+@router.patch('/objects/{object_id}/trash', response_model=ObjectInfo)
+async def trash(object_id: UUID, body: TrashUpdate, user: User = Depends(current_user)):
+    async with in_transaction() as connection:
+        obj = await StoredObject.filter(id=object_id, owner_id=user.id).using_db(connection).select_for_update().first()
+        if obj is None: raise HTTPException(404, 'Object not found')
+        if obj.deleting: raise HTTPException(409, 'Object deletion is pending')
+        obj.trashed_at = datetime.now(timezone.utc) if body.trashed else None
+        obj.share_version += 1
+        await obj.save(using_db=connection, update_fields=['trashed_at', 'share_version'])
     return obj
 
 
@@ -187,7 +217,7 @@ async def change_visibility(object_id: UUID, body: VisibilityUpdate, user: User 
         obj = await StoredObject.filter(id=object_id, owner_id=user.id).using_db(connection).select_for_update().first()
         if obj is None:
             raise HTTPException(404, 'Object not found')
-        if obj.deleting:
+        if obj.deleting or obj.trashed_at:
             raise HTTPException(409, 'Object deletion is pending')
         obj.visibility = body.visibility
         await obj.save(using_db=connection, update_fields=['visibility'])
@@ -206,7 +236,7 @@ def verify_download(target, expected_size: int, expected_sha256: str):
 
 
 async def fetch_object(request: Request, obj: StoredObject):
-    if obj.deleting:
+    if obj.deleting or obj.trashed_at:
         raise HTTPException(404, 'Object deletion is pending', headers={'Cache-Control': 'no-store'})
     backend = request.app.state.storages.get(obj.backend)
     if backend is None:
@@ -243,7 +273,7 @@ def byte_range(header: str, size: int):
 
 
 async def content(request: Request, obj: StoredObject, *, inline=False, media_type=None):
-    if obj.deleting:
+    if obj.deleting or obj.trashed_at:
         raise HTTPException(404, 'Object deletion is pending', headers={'Cache-Control': 'no-store'})
     from urllib.parse import quote
     etag = f'"{obj.sha256}"'

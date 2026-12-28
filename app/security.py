@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from uuid import UUID
@@ -43,6 +44,10 @@ def create_access_token(user: User, settings) -> str:
 async def current_user(request: Request,
                        credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer)) -> User:
     unauthorized = HTTPException(401, 'Invalid or expired token', headers={'WWW-Authenticate': 'Bearer'})
+    if credentials is None and request.cookies.get('console_session'):
+        if request.method not in ('GET', 'HEAD', 'OPTIONS'):
+            require_csrf(request)
+        credentials = HTTPAuthorizationCredentials(scheme='Bearer', credentials=request.cookies['console_session'])
     if credentials is None:
         raise unauthorized
     try:
@@ -64,6 +69,13 @@ async def current_user(request: Request,
     if user.status != 'approved':
         raise HTTPException(403, 'Account is not approved')
     return user
+
+
+def require_csrf(request: Request):
+    expected = request.cookies.get('console_csrf', '')
+    actual = request.headers.get('x-csrf-token', '')
+    if not expected or not secrets.compare_digest(expected.encode(), actual.encode()):
+        raise HTTPException(403, 'Invalid form token; reload the page')
 
 
 async def admin_user(user: User = Depends(current_user)) -> User:
