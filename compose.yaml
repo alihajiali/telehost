@@ -26,7 +26,6 @@ services:
       - ALL
   office:
     image: onlyoffice/documentserver:latest
-    profiles: [office]
     restart: unless-stopped
     environment:
       JWT_ENABLED: "true"
@@ -35,9 +34,5 @@ services:
     ports:
       - "127.0.0.1:${ONLYOFFICE_HTTP_PORT:-8031}:80"
     volumes:
-      - office_data:/var/www/onlyoffice/Data
-      - office_cache:/var/lib/onlyoffice/documentserver/App_Data/cache/files
-
-volumes:
-  office_data:
-  office_cache:
+      - ./office_data:/var/www/onlyoffice/Data
+      - ./office_cache:/var/lib/onlyoffice/documentserver/App_Data/cache/files
