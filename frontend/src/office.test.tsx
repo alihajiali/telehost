@@ -21,6 +21,7 @@ it('saves an edited Office copy through the owner API',async()=>{
  vi.stubGlobal('fetch',fetchMock);setCsrf('csrf-fixture');
  const onSaved=vi.fn(),user=userEvent.setup();
  render(<PreviewViewer data={document} onSaved={onSaved}/>);
+ expect(screen.getByText('ویرایشگر کامل Office هنوز روی سرور فعال نیست.')).toBeTruthy();
  await user.clear(screen.getByRole('textbox'));
  await user.type(screen.getByRole('textbox'),'After');
  await user.click(screen.getByRole('button',{name:'ذخیره نسخه جدید'}));
