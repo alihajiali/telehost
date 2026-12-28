@@ -1,6 +1,0 @@
-<section class="metrics" aria-label="آمار فضای ذخیره‌سازی">
-  <article><div class="metric-heading"><span>{{ 'حجم کل سرویس' if user.is_admin else 'حجم فایل‌های شما' }}</span><span class="metric-icon">{{ icon('server', 19) }}</span></div><strong dir="ltr">{{ stats.volume|size }}</strong><small>فضای اشغال‌شده توسط فایل‌های موجود</small></article>
-  <article><div class="metric-heading"><span>{{ 'کل فایل‌های سرویس' if user.is_admin else 'تعداد فایل‌های شما' }}</span><span class="metric-icon blue">{{ icon('file', 19) }}</span></div><strong>{{ stats.files }}</strong><small><span class="metric-trend">{{ icon('upload', 12) }} {{ recent }}</span> فایل در ۷ روز اخیر</small></article>
-  {% if user.is_admin %}<article><div class="metric-heading"><span>کاربران ثبت‌شده</span><span class="metric-icon orange">{{ icon('users', 19) }}</span></div><strong>{{ user_count }}</strong><small>{{ pending_count }} حساب در انتظار تأیید</small></article>{% endif %}
-  <article><div class="metric-heading"><span>باکت‌های شما</span><span class="metric-icon">{{ icon('bucket', 19) }}</span></div><strong>{{ bucket_count }}</strong><small>فضاهای مستقل برای نظم بیشتر</small></article>
-</section>

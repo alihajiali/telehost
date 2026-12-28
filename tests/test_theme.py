@@ -1,49 +1,33 @@
 from test_console import ConsoleCase
 
 
-class ThemeTest(ConsoleCase):
-    async def test_theme_persists_across_login_and_panel_pages(self):
-        page = await self.client.get('/login')
-        self.assertIn('data-theme="system"', page.text)
-        self.assertIn("script-src 'none'", page.headers['content-security-policy'])
-        response = await self.client.post('/preferences/theme', data={
-            'csrf': self.client.cookies['console_csrf'], 'theme':'dark', 'next':'/register'})
-        self.assertEqual(response.status_code, 303)
-        self.assertEqual(response.headers['location'], '/register')
-        cookie = response.headers['set-cookie']
-        self.assertIn('console_theme=dark', cookie)
-        self.assertIn('Max-Age=31536000', cookie)
-        self.assertIn('HttpOnly', cookie)
-        self.assertIn('SameSite=lax', cookie)
-        self.assertIn('data-theme="dark"', (await self.client.get('/register')).text)
+class SPAHostingTest(ConsoleCase):
+    async def test_client_routes_serve_react_and_assets_have_no_html_fallback(self):
+        for path in ['/', '/login', '/register', '/drive', '/recent', '/trash', '/analytics', '/admin/users']:
+            response = await self.client.get(path)
+            self.assertEqual(response.status_code, 200, path)
+            self.assertIn('id="root"', response.text)
+            self.assertIn('/assets/', response.text)
+            self.assertIn("script-src 'self'", response.headers['content-security-policy'])
+            self.assertNotIn('unsafe-inline', response.headers['content-security-policy'])
+        self.assertEqual((await self.client.get('/api/v1/missing')).status_code, 404)
+        self.assertEqual((await self.client.get('/assets/missing.js')).status_code, 404)
+        self.assertEqual((await self.client.get('/static/missing.woff2')).status_code, 404)
+        script = await self.client.get('/theme-init.js')
+        self.assertEqual(script.status_code, 200)
+        self.assertIn('telehost.theme', script.text)
+        self.assertIn('system', script.text)
+
+    async def test_session_cookie_and_csrf_protect_mutations(self):
+        boot = await self.client.get('/api/v1/console/bootstrap')
+        self.assertIsNone(boot.json()['user'])
+        self.assertEqual((await self.client.post('/api/v1/console/session', json={'username':'alice','password':'test-password-123'})).status_code, 403)
         await self.login('alice')
-        self.assertIn('data-theme="dark"', (await self.client.get('/')).text)
-        response = await self.client.post('/preferences/theme', data={
-            'csrf': self.client.cookies['console_csrf'], 'theme':'light', 'next':'/analytics'})
-        self.assertEqual(response.headers['location'], '/analytics')
-        self.assertIn('data-theme="light"', (await self.client.get('/analytics')).text)
-
-    async def test_theme_validation_csrf_and_redirect_safety(self):
-        await self.client.get('/login')
-        csrf = self.client.cookies['console_csrf']
-        self.assertEqual((await self.client.post('/preferences/theme', data={'theme':'dark','csrf':'wrong'})).status_code, 403)
-        self.assertEqual((await self.client.post('/preferences/theme', data={'theme':'invalid','csrf':csrf})).status_code, 422)
-        for target in ['https://outside.invalid', '//outside.invalid', '/\\outside.invalid', '/%2foutside.invalid',
-                       '/%5coutside.invalid', '//[', '/\r\nInjected: value']:
-            response = await self.client.post('/preferences/theme', data={'theme':'system', 'csrf':csrf, 'next':target})
-            self.assertEqual(response.status_code, 303, target)
-            self.assertEqual(response.headers['location'], '/', target)
-        target = '/files?prefix=docs%2F2026%2F&q=report&page=2'
-        response = await self.client.post('/preferences/theme', data={'theme':'dark','csrf':csrf,'next':target})
-        self.assertEqual(response.headers['location'], target)
-
-    async def test_shared_previews_offer_theme_without_an_account(self):
-        obj = (await self.api_upload(name='hello.txt', visibility='public')).json()
-        url = f"/public/{obj['id']}/preview"
-        page = await self.anon.get(url)
-        self.assertEqual(page.status_code, 200)
-        self.assertIn('انتخاب تم', page.text)
-        response = await self.anon.post('/preferences/theme', data={
-            'csrf':self.anon.cookies['console_csrf'], 'theme':'dark', 'next':url})
-        self.assertEqual(response.headers['location'], url)
-        self.assertIn('data-theme="dark"', (await self.anon.get(url)).text)
+        self.assertIn('console_session', self.client.cookies)
+        self.assertEqual((await self.client.get('/api/v1/auth/me')).json()['username'],'alice')
+        self.assertEqual((await self.client.get('/api/v1/console/bootstrap')).json()['user']['username'],'alice')
+        self.assertEqual((await self.client.post('/api/v1/buckets', headers={'X-CSRF-Token':'bad'}, json={'name':'blocked'})).status_code, 403)
+        self.assertEqual((await self.client.post('/api/v1/buckets', json={'name':'allowed'})).status_code, 201)
+        self.assertEqual((await self.client.delete('/api/v1/console/session')).status_code, 204)
+        self.assertNotIn('console_session', self.client.cookies)
+        self.assertEqual((await self.client.get('/api/v1/objects')).status_code, 401)

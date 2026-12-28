@@ -1,8 +1,0 @@
-{% extends 'base.html' %}
-{% block title %}تغییر نام · {{ file.filename }}{% endblock %}
-{% block heading %}تغییر نام و مسیر فایل{% endblock %}
-{% block description %}{{ file.filename }}{% endblock %}
-{% block header_action %}<a class="button" href="/files/{{ file.id }}">بازگشت به جزئیات</a>{% endblock %}
-{% block content %}
-<section class="panel object-edit-panel"><div class="section-head"><div><h2>یک نام تازه، همان فایل</h2><p class="muted">فایل در همین باکت باقی می‌ماند و محتوای آن دوباره آپلود نمی‌شود.</p></div>{{ icon('file', 24) }}</div><form class="object-edit-form" method="post" action="/files/{{ file.id }}/rename"><input type="hidden" name="csrf" value="{{ csrf }}"><label>نام کامل فایل، همراه پسوند<input name="name" value="{{ file.filename }}" dir="auto" maxlength="255" required></label><label>مسیر پوشه<input name="prefix" value="{{ prefix }}" dir="ltr" placeholder="documents/2026" maxlength="698"></label><p class="muted">مسیر خالی یعنی ریشه باکت. نام تکراری در یک مسیر مجاز نیست. با تغییر نام، لینک‌های امضاشده قبلی باطل می‌شوند؛ لینک اصلی و لینک عمومی حفظ می‌شوند.</p><div class="actions"><button class="primary">ذخیره تغییرات</button><a class="button" href="/files/{{ file.id }}">انصراف</a></div></form></section>
-{% endblock %}

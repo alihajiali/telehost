@@ -14,6 +14,7 @@ from app.api.objects import router
 from app.api.auth import router as auth_router, admin_router
 from app.api.buckets import router as buckets_router
 from app.api.shares import router as shares_router
+from app.api.folders import router as folders_router
 from app.database import initialize_database
 from app.config import Settings
 from app.storage.base import StorageError
@@ -43,9 +44,20 @@ def create_app(settings: Optional[Settings] = None, storage=None) -> FastAPI:
     app.include_router(router)
     app.include_router(buckets_router)
     app.include_router(shares_router)
-    from app.web import router as web_router
-    app.include_router(web_router)
+    app.include_router(folders_router)
+    from app.web import router as web_router, DIST
     app.mount('/static', StaticFiles(directory=Path(__file__).parent / 'static'), name='static')
+    app.mount('/assets', StaticFiles(directory=DIST / 'assets', check_dir=False), name='assets')
+    app.include_router(web_router)
+
+    @app.middleware('http')
+    async def api_cache_policy(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith('/api/'):
+            response.headers['Cache-Control'] = 'private, no-store'
+            response.headers['Referrer-Policy'] = 'no-referrer'
+            response.headers['X-Content-Type-Options'] = 'nosniff'
+        return response
 
     @app.get('/health', include_in_schema=False)
     async def health():

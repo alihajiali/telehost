@@ -1,0 +1,1 @@
+try { const theme = localStorage.getItem('telehost.theme'); document.documentElement.dataset.theme = ['light','dark','system'].includes(theme) ? theme : 'system'; } catch { document.documentElement.dataset.theme = 'system'; }

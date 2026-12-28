@@ -64,11 +64,11 @@ class ConsoleCase(unittest.IsolatedAsyncioTestCase):
         return {'Authorization': 'Bearer ' + create_access_token(user or self.alice, self.app.state.settings)}
 
     async def login(self, username):
-        await self.client.get('/login')
-        response = await self.client.post('/login', data={
-            'username': username, 'password': 'test-password-123',
-            'csrf': self.client.cookies['console_csrf']})
-        self.assertEqual(response.status_code, 303)
+        data = (await self.client.get('/api/v1/console/bootstrap')).json()
+        self.client.headers['X-CSRF-Token'] = data['csrf']
+        response = await self.client.post('/api/v1/console/session', json={
+            'username': username, 'password': 'test-password-123'})
+        self.assertEqual(response.status_code, 200, response.text)
 
     async def api_bucket(self, name='project-one', user=None):
         response = await self.client.post('/api/v1/buckets', headers=self.headers(user), json={'name': name})
@@ -84,72 +84,7 @@ class ConsoleCase(unittest.IsolatedAsyncioTestCase):
 
 
 class ConsoleTest(ConsoleCase):
-    async def test_pages_are_separate_and_admin_access_is_enforced(self):
-        self.assertEqual((await self.client.get('/')).status_code, 303)
-        await self.login('alice')
-        await self.api_bucket()
-        for path, marker in [('/', 'جریان آپلودها'), ('/buckets', 'ساخت باکت'), ('/files', 'این پوشه هنوز'),
-                             ('/upload', 'name="file"'), ('/analytics', 'آخرین آپلودهای شما')]:
-            page = await self.client.get(path)
-            self.assertEqual(page.status_code, 200, path)
-            self.assertIn(marker, page.text)
-            self.assertEqual(page.text.count('aria-current="page"'), 1)
-            navigation = re.search(r'<nav class="main-nav"[^>]*>(.*?)</nav>', page.text, re.S).group(1)
-            self.assertNotIn('href="#', navigation)
-            if path != '/upload':
-                self.assertNotIn('type="file"', page.text)
-            if path != '/files':
-                self.assertNotIn('browser-panel', page.text)
-        self.assertEqual((await self.client.get('/admin/users')).status_code, 403)
-        self.assertEqual((await self.client.get('/api/v1/objects')).status_code, 401)
-        self.assertEqual((await self.client.post('/admin/users/' + str(self.admin.id) + '/status', data={
-            'csrf': self.client.cookies['console_csrf'], 'status': 'suspended'})).status_code, 403)
-        pending = await User.create(username='newuser', password_hash='unused')
-        await self.login('admin')
-        page = await self.client.get('/admin/users?status=pending')
-        self.assertEqual(page.status_code, 200)
-        self.assertIn('newuser', page.text)
-        response = await self.client.post(f'/admin/users/{pending.id}/status', data={
-            'csrf': self.client.cookies['console_csrf'], 'status': 'approved'})
-        self.assertEqual(response.headers['location'], '/admin/users')
-        await pending.refresh_from_db()
-        self.assertEqual(pending.status, 'approved')
-        await self.client.post('/logout', data={'csrf': self.client.cookies['console_csrf']})
-        self.assertEqual((await self.client.get('/')).status_code, 303)
 
-    async def test_console_upload_folder_browse_download_and_search(self):
-        await self.login('alice')
-        csrf = self.client.cookies['console_csrf']
-        self.assertEqual((await self.client.post('/upload', data={'csrf': 'wrong'}, files={'file': ('hello.txt', b'hello')})).status_code, 403)
-        result = await self.client.post('/upload', data={'csrf': csrf, 'prefix': 'docs/2026'}, files={'file': ('hello.txt', b'hello')})
-        self.assertEqual(result.status_code, 303)
-        obj = await StoredObject.first()
-        self.assertEqual(obj.visibility, 'private')
-        root = await self.client.get('/files')
-        self.assertIn('folder-row', root.text)
-        self.assertNotIn('hello.txt', root.text)
-        docs = await self.client.get(f'/buckets/{obj.bucket_id}?prefix=docs/')
-        self.assertIn('2026', docs.text)
-        self.assertNotIn('hello.txt', docs.text)
-        leaf = await self.client.get(result.headers['location'])
-        self.assertIn('hello.txt', leaf.text)
-        self.assertIn('پوشه بالاتر', leaf.text)
-        self.assertEqual((await self.client.get(f'/files/{obj.id}/download')).content, b'hello')
-        detail = await self.client.get(f'/files/{obj.id}')
-        self.assertEqual(detail.status_code, 200)
-        self.assertIn('SHA-256', detail.text)
-        self.assertNotIn('readonly', detail.text)
-        self.assertIn('hello.txt', (await self.client.get('/files?q=hello')).text)
-        self.assertIn('فایلی با این نام پیدا نشد', (await self.client.get('/files?q=missing')).text)
-        self.assertEqual((await self.client.get('/files?prefix=../')).status_code, 422)
-        page = await self.client.get('/')
-        self.assertEqual(len(re.findall('class="chart-bar"', page.text)), 7)
-        self.assertIn('height="138.0"', page.text)
-        self.assertEqual((await self.client.get('/static/console.css')).status_code, 200)
-        await self.login('admin')
-        self.assertEqual((await self.client.get(f'/files/{obj.id}/download')).status_code, 404)
-        self.assertEqual((await self.client.get(f'/buckets/{obj.bucket_id}')).status_code, 404)
-        self.assertIn('alice', (await self.client.get('/analytics')).text)
 
     async def test_bucket_crud_uniqueness_and_ownership(self):
         first = await self.api_bucket()
@@ -207,10 +142,9 @@ class ConsoleTest(ConsoleCase):
         await User.filter(id=self.alice.id).update(status='approved')
         await self.login('alice')
         detail = await self.client.get('/files/' + obj['id'])
-        self.assertIn('http://test' + public_path, detail.text)
-        response = await self.client.post('/files/' + obj['id'] + '/visibility', data={
-            'csrf': self.client.cookies['console_csrf'], 'visibility': 'private'})
-        self.assertEqual(response.status_code, 303)
+        self.assertEqual(detail.status_code, 200)
+        response = await self.client.patch('/api/v1/objects/' + obj['id'] + '/visibility', json={'visibility':'private'})
+        self.assertEqual(response.status_code, 200)
         self.assertEqual((await self.anon.get(public_path)).status_code, 404)
         self.assertEqual((await self.client.get('/files/' + obj['id'] + '/download')).content, b'hello')
         direct_public = await self.api_upload(name='public.txt', visibility='public', data=b'world')
@@ -267,20 +201,6 @@ class ConsoleTest(ConsoleCase):
         self.assertEqual((await self.anon.get('/api/v1/buckets/' + bucket_id + '/browse')).status_code, 401)
         self.assertEqual((await self.client.get('/api/v1/buckets/' + bucket_id + '/browse', headers=self.headers(self.admin))).status_code, 404)
 
-    async def test_unicode_prefix_links_and_html_escaping(self):
-        from html import unescape
-        await self.login('alice')
-        obj = (await self.api_upload(prefix='مالی & 2026', name='<note>.txt')).json()
-        root = await self.client.get('/files')
-        links = re.findall(r'href="([^\"]+)"', root.text)
-        folder_link = next(unescape(link) for link in links if 'prefix=' in link and '%26' in link)
-        leaf = await self.client.get(folder_link)
-        self.assertEqual(leaf.status_code, 200)
-        self.assertIn('&lt;note&gt;.txt', leaf.text)
-        self.assertNotIn('<note>', leaf.text)
-        detail = await self.client.get('/files/' + obj['id'])
-        self.assertEqual(detail.status_code, 200)
-        self.assertIn('&lt;note&gt;.txt', detail.text)
 
     async def test_existing_objects_migrate_idempotently_to_private_default_bucket(self):
         legacy = await StoredObject.create(owner_id=self.alice.id, key='archive/old.txt', filename='old.txt',
@@ -297,26 +217,6 @@ class ConsoleTest(ConsoleCase):
         self.assertEqual((await Bucket.get(id=legacy.bucket_id)).name, 'default')
         self.assertEqual(await Bucket.filter(owner_id=self.alice.id, name='default').count(), 1)
 
-    async def test_registration_and_console_bucket_management(self):
-        await self.client.get('/register')
-        response = await self.client.post('/register', data={
-            'csrf': self.client.cookies['console_csrf'], 'username': 'newuser', 'password': 'new-password-123'})
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual((await User.get(username='newuser')).status, 'pending')
-        await self.login('alice')
-        csrf = self.client.cookies['console_csrf']
-        result = await self.client.post('/buckets', data={'csrf': csrf, 'name': 'new-project'})
-        self.assertEqual(result.status_code, 303)
-        page = await self.client.get(result.headers['location'])
-        self.assertEqual(page.status_code, 200)
-        self.assertIn('تنظیمات باکت', page.text)
-        bucket = await Bucket.get(name='new-project')
-        response = await self.client.post(f'/buckets/{bucket.id}/rename', data={'csrf': csrf, 'name': 'renamed'})
-        self.assertEqual(response.status_code, 303)
-        self.assertIn('renamed', (await self.client.get('/buckets')).text)
-        response = await self.client.post(f'/buckets/{bucket.id}/delete', data={'csrf': csrf, 'confirm': 'delete'})
-        self.assertEqual(response.headers['location'].split('?')[0], '/buckets')
-        self.assertFalse(await Bucket.filter(id=bucket.id).exists())
 
 
 if __name__ == '__main__':

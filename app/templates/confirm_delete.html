@@ -1,8 +1,0 @@
-{% extends 'base.html' %}
-{% block title %}تأیید حذف{% endblock %}
-{% block heading %}{{ 'تکمیل حذف فایل' if pending else 'تأیید حذف' }}{% endblock %}
-{% block description %}{{ 'باکت' if kind == 'bucket' else 'فایل' }} · {{ item_name }}{% endblock %}
-{% block header_action %}<a class="button" href="{{ back_url }}">بازگشت</a>{% endblock %}
-{% block content %}
-<section class="panel confirm-delete-panel"><span class="delete-symbol">{{ icon('trash', 29) }}</span><h2>{{ 'پاک‌سازی فایل را ادامه می‌دهید؟' if pending else ('این باکت حذف شود؟' if kind == 'bucket' else 'این فایل حذف شود؟') }}</h2><strong class="delete-item-name" dir="auto">{{ item_name }}</strong>{% if not can_delete %}<p>این باکت {{ files }} فایل دارد. پیش از حذف باکت، فایل‌های آن را حذف کنید.</p>{% elif kind == 'file' %}<p>فایل و قطعات آن از فضای ذخیره‌سازی پاک می‌شوند و لینک‌های دانلود و اشتراک آن از کار می‌افتند. این عملیات قابل بازگشت نیست.</p>{% else %}<p>باکت خالی حذف می‌شود. این عملیات قابل بازگشت نیست.</p>{% endif %}<div class="actions">{% if can_delete %}<form method="post" action="{{ target }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="confirm" value="delete"><button class="danger">{{ icon('trash', 15) }} {{ 'تلاش مجدد برای حذف' if pending else 'حذف شود' }}</button></form>{% endif %}<a class="button" href="{{ back_url }}">انصراف و بازگشت</a></div></section>
-{% endblock %}
