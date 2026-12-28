@@ -11,6 +11,7 @@ class ObjectInfo(BaseModel):
     id: UUID
     bucket_id: UUID
     visibility: Literal['private', 'public']
+    public_access: Literal['download', 'preview']
     public_url: Optional[str]
     deleting: bool
     starred: bool
@@ -19,7 +20,6 @@ class ObjectInfo(BaseModel):
     key: str
     filename: str
     content_type: str
-    backend: str
     size: int
     sha256: str
     download_url: str
@@ -45,6 +45,7 @@ class BucketInfo(BaseModel):
 class VisibilityUpdate(BaseModel):
     model_config = ConfigDict(extra='forbid')
     visibility: Literal['private', 'public']
+    public_access: Optional[Literal['download', 'preview']] = None
 
 
 class ObjectRename(BaseModel):

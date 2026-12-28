@@ -28,10 +28,10 @@ export function CheckBox({checked,onChange,label}:{checked:boolean;onChange:()=>
 export function PreviewViewer({data}:{data:PreviewData}) {
  if(data.preview_kind==='image')return <img className="preview-image" src={data.content_url} alt={data.file.filename}/>;
  if(data.preview_kind==='pdf')return <iframe className="preview-pdf" title={data.file.filename} src={data.content_url} referrerPolicy="no-referrer"/>;
- if(data.preview_kind==='video')return <video className="preview-video" src={data.content_url} controls preload="metadata" playsInline/>;
- if(data.preview_kind==='audio')return <div className="audio-preview"><FileAudio size={85} strokeWidth={1}/><h2>{data.file.filename}</h2><audio controls src={data.content_url} preload="metadata"/></div>;
+ if(data.preview_kind==='video')return <video className="preview-video" src={data.content_url} controls controlsList="nodownload" disablePictureInPicture preload="metadata" playsInline/>;
+ if(data.preview_kind==='audio')return <div className="audio-preview"><FileAudio size={85} strokeWidth={1}/><h2>{data.file.filename}</h2><audio controls controlsList="nodownload" src={data.content_url} preload="metadata"/></div>;
  if(data.preview_kind==='text')return <div className="text-viewer">{data.truncated&&<p>نمایش ۲۵۶ کیلوبایت ابتدای فایل</p>}<pre dir="ltr">{data.text}</pre></div>;
- return <div className="unsupported"><File size={70} strokeWidth={1}/><h2>پیش‌نمایش در دسترس نیست</h2><p>برای مشاهده این فرمت، فایل را دانلود کنید.</p>{data.download_url&&<a className="button filled" href={data.download_url}><Download size={18}/>دانلود فایل</a>}</div>;
+ return <div className="unsupported"><File size={70} strokeWidth={1}/><h2>پیش‌نمایش در دسترس نیست</h2><p>{data.download_url?"برای مشاهده این فرمت، فایل را دانلود کنید.":"پیش‌نمایش برای این فرمت در دسترس نیست."}</p>{data.download_url&&<a className="button filled" href={data.download_url}><Download size={18}/>دانلود فایل</a>}</div>;
 }
 export function PreviewOverlay({file,onClose,onDetails,onShare}:{file:DriveFile;onClose:()=>void;onDetails:()=>void;onShare:()=>void}) {
  const [data,setData]=useState<PreviewData|null>(null),[error,setError]=useState('');

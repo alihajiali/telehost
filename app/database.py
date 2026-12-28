@@ -18,6 +18,8 @@ async def initialize_database(config):
             await connection.execute_query('ALTER TABLE `objects` ADD COLUMN `bucket_id` CHAR(36) NULL')
         if 'visibility' not in columns:
             await connection.execute_query("ALTER TABLE `objects` ADD COLUMN `visibility` VARCHAR(7) NOT NULL DEFAULT 'private'")
+        if 'public_access' not in columns:
+            await connection.execute_query("ALTER TABLE `objects` ADD COLUMN `public_access` VARCHAR(8) NOT NULL DEFAULT 'download'")
         if 'share_version' not in columns:
             await connection.execute_query('ALTER TABLE `objects` ADD COLUMN `share_version` INT NOT NULL DEFAULT 0')
         if 'deleting' not in columns:

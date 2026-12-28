@@ -1,5 +1,6 @@
 from __future__ import annotations
 from typing import Optional
+import logging
 
 from contextlib import asynccontextmanager
 
@@ -67,6 +68,7 @@ def create_app(settings: Optional[Settings] = None, storage=None) -> FastAPI:
 
     @app.exception_handler(StorageError)
     async def storage_error(request: Request, exc: StorageError):
-        return JSONResponse(status_code=502, content={'detail': str(exc)})
+        logging.getLogger(__name__).error('Storage operation failed: %s', exc)
+        return JSONResponse(status_code=502, content={'detail': 'Storage operation failed'})
 
     return app

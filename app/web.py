@@ -58,7 +58,6 @@ async def bootstrap(request: Request, response: Response):
         except HTTPException: pass
     return {'csrf': csrf, 'user': auth.UserInfo.model_validate(user) if user else None,
             'max_file_bytes': request.app.state.settings.max_file_bytes,
-            'backend': request.app.state.settings.storage_backend,
             'theme': request.cookies.get('console_theme', 'system')}
 
 
@@ -181,7 +180,8 @@ async def public_object(object_id):
 async def public_preview_data(object_id: UUID, request: Request):
     obj = await public_object(object_id)
     context = await preview_context(request,obj,f'/public/{obj.id}/preview/content')
-    return {'file':{'id':str(obj.id),'filename':obj.filename,'size':obj.size}, **context, 'download_url':f'/public/{obj.id}'}
+    return {'file':{'id':str(obj.id),'filename':obj.filename,'size':obj.size}, **context,
+            'download_url':f'/public/{obj.id}' if obj.public_access == 'download' else None}
 
 
 @router.get('/api/v1/console/shared/{object_id}', tags=['Console'])
@@ -201,7 +201,10 @@ async def download(object_id: UUID, request: Request, user: User = Depends(curre
 @router.head('/public/{object_id}', include_in_schema=False)
 @router.get('/public/{object_id}', include_in_schema=False)
 async def public_download(object_id: UUID, request: Request):
-    return await objects.content(request,await public_object(object_id))
+    obj = await public_object(object_id)
+    if obj.public_access != 'download':
+        raise HTTPException(403, 'Download is disabled for this share')
+    return await objects.content(request,obj)
 
 
 @router.head('/public/{object_id}/preview/content', include_in_schema=False)
@@ -230,6 +233,13 @@ async def theme_script():
     path = DIST / 'theme-init.js'
     if not path.is_file(): raise HTTPException(404)
     return FileResponse(path,media_type='application/javascript')
+
+
+@router.get('/brand-mark.svg', include_in_schema=False)
+async def brand_mark():
+    path = DIST / 'brand-mark.svg'
+    if not path.is_file(): raise HTTPException(404)
+    return FileResponse(path, media_type='image/svg+xml')
 
 
 @router.get('/{path:path}', include_in_schema=False)

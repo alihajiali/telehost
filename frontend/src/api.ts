@@ -21,8 +21,8 @@ const translations:Record<string,string> = {
 export class ApiError extends Error { status:number; constructor(message:string,status:number) { super(message);this.status=status; } }
 async function parseError(response:Response) {
  let detail:unknown; try { detail=(await response.json()).detail; } catch { detail=null; }
- if (response.headers.get('x-deletion-state')==='destination-required') return 'مقصد حذف فایل قدیمی ثبت نشده است. مدیر باید چت اصلی را در تنظیمات مشخص کند.';
- if (response.headers.get('x-deletion-state')==='pending') return 'پاک‌سازی در پیام‌رسان کامل نشد. برای تکمیل حذف دوباره تلاش کنید.';
+ if (response.headers.get('x-deletion-state')==='destination-required') return 'حذف این فایل قدیمی نیاز به بررسی مدیر سرویس دارد.';
+ if (response.headers.get('x-deletion-state')==='pending') return 'حذف فایل کامل نشد. دوباره تلاش کنید.';
  if (Array.isArray(detail)) return 'مقادیر واردشده معتبر نیستند. نام‌ها و محدودیت طول ورودی را بررسی کنید.';
  if (typeof detail==='string') return translations[detail] || (response.status>=500?'ارتباط با سرویس ذخیره‌سازی ناموفق بود. دوباره تلاش کنید.':detail);
  return 'در انجام درخواست خطایی رخ داد. دوباره تلاش کنید.';

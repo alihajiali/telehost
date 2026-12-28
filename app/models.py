@@ -19,6 +19,7 @@ class StoredObject(models.Model):
     owner_id = fields.UUIDField(null=True, index=True)
     bucket = fields.ForeignKeyField('models.Bucket', related_name='objects', null=True, on_delete=fields.RESTRICT)
     visibility = fields.CharField(max_length=7, default='private')
+    public_access = fields.CharField(max_length=8, default='download')
     share_version = fields.IntField(default=0)
     deleting = fields.BooleanField(default=False)
     starred = fields.BooleanField(default=False)
@@ -41,7 +42,8 @@ class StoredObject(models.Model):
     def public_url(self):
         if self.visibility != 'public' or self.trashed_at or self.deleting:
             return None
-        return self.download_url.split('/api/v1/objects/')[0].rstrip('/') + f'/public/{self.id}'
+        path = f'/public/{self.id}' + ('/preview' if self.public_access == 'preview' else '')
+        return self.download_url.split('/api/v1/objects/')[0].rstrip('/') + path
 
     class Meta:
         table = 'objects'

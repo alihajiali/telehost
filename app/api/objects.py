@@ -172,7 +172,7 @@ async def delete(object_id: UUID, request: Request, user: User = Depends(current
             raise HTTPException(404, 'Object not found')
         backend = request.app.state.storages.get(obj.backend)
         if backend is None:
-            raise HTTPException(503, f'Storage backend {obj.backend} is not configured')
+            raise HTTPException(503, 'Storage service is unavailable')
         if isinstance(backend, BotAPIStorage) and obj.remote_chat_id is None:
             original_chat = getattr(request.app.state.settings, f'legacy_delete_{obj.backend}_chat_id', None)
             if not original_chat:
@@ -219,8 +219,13 @@ async def change_visibility(object_id: UUID, body: VisibilityUpdate, user: User 
             raise HTTPException(404, 'Object not found')
         if obj.deleting or obj.trashed_at:
             raise HTTPException(409, 'Object deletion is pending')
+        changed = obj.visibility != body.visibility or (body.public_access is not None and obj.public_access != body.public_access)
         obj.visibility = body.visibility
-        await obj.save(using_db=connection, update_fields=['visibility'])
+        if body.public_access is not None:
+            obj.public_access = body.public_access
+        if changed:
+            obj.share_version += 1
+        await obj.save(using_db=connection, update_fields=['visibility', 'public_access', 'share_version'])
     return obj
 
 
@@ -240,7 +245,7 @@ async def fetch_object(request: Request, obj: StoredObject):
         raise HTTPException(404, 'Object deletion is pending', headers={'Cache-Control': 'no-store'})
     backend = request.app.state.storages.get(obj.backend)
     if backend is None:
-        raise HTTPException(503, f'Storage backend {obj.backend} is not configured')
+        raise HTTPException(503, 'Storage service is unavailable')
     target = SpooledTemporaryFile(max_size=1024 * 1024)
     try:
         await backend.download(obj.remote_id, target, request.app.state.settings.max_file_bytes)

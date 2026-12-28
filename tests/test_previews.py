@@ -85,6 +85,26 @@ class PreviewTest(ConsoleCase):
         await self.client.patch(f"/api/v1/objects/{obj['id']}/visibility", headers=self.headers(), json={'visibility': 'private'})
         self.assertEqual((await self.anon.get(f"/public/{obj['id']}/preview/content")).status_code, 404)
 
+    async def test_public_preview_only_blocks_download_and_revokes_old_links(self):
+        obj = (await self.api_upload(name='movie.mp4', data=b'video-data')).json()
+        old_link = (await self.presign(obj)).json()['url']
+        update = await self.client.patch(f"/api/v1/objects/{obj['id']}/visibility",
+                                         headers=self.headers(),
+                                         json={'visibility': 'public', 'public_access': 'preview'})
+        self.assertEqual(update.status_code, 200)
+        self.assertEqual(update.json()['public_access'], 'preview')
+        self.assertEqual(update.json()['public_url'], f"http://test/public/{obj['id']}/preview")
+        self.assertEqual((await self.anon.get(old_link)).status_code, 403)
+        self.assertEqual((await self.anon.get(f"/public/{obj['id']}")).status_code, 403)
+        self.assertEqual((await self.anon.head(f"/public/{obj['id']}")).status_code, 403)
+        page = await self.anon.get(f"/api/v1/console/public/{obj['id']}")
+        self.assertIsNone(page.json()['download_url'])
+        self.assertEqual(page.json()['preview_kind'], 'video')
+        self.assertEqual((await self.anon.get(f"/public/{obj['id']}/preview/content",
+                                              headers={'Range': 'bytes=0-4'})).status_code, 206)
+        self.assertEqual((await self.client.get(f"/files/{obj['id']}/download",
+                                                headers=self.headers())).status_code, 200)
+
     async def test_unsupported_format_still_downloads_and_empty_ranges_fail(self):
         obj = (await self.api_upload(name='archive.zip', data=b'PKdemo')).json()
         await self.login('alice')
