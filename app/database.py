@@ -48,6 +48,9 @@ async def initialize_database(config):
         admin = await User.create(username=config.admin_username,
                                   password_hash=await hash_password(config.admin_password.get_secret_value()),
                                   status='approved', is_admin=True)
+    # Approval is no longer part of registration. Release accounts waiting
+    # under the previous policy while preserving rejected/suspended accounts.
+    await User.filter(status='pending').update(status='approved')
     await StoredObject.filter(owner_id=None).update(owner_id=admin.id)
     # Only backfill legacy objects; don't recreate a bucket deliberately renamed/deleted by its owner.
     from app.api.buckets import default_bucket

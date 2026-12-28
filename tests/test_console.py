@@ -85,6 +85,25 @@ class ConsoleCase(unittest.IsolatedAsyncioTestCase):
 
 class ConsoleTest(ConsoleCase):
 
+    async def test_registration_can_log_in_immediately(self):
+        response = await self.anon.post('/api/v1/auth/register', json={
+            'username': 'new_member', 'password': 'strong-password-123'})
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()['status'], 'approved')
+        login = await self.anon.post('/api/v1/auth/login', json={
+            'username': 'new_member', 'password': 'strong-password-123'})
+        self.assertEqual(login.status_code, 200, login.text)
+        profile = await self.anon.get('/api/v1/auth/me', headers={
+            'Authorization': 'Bearer ' + login.json()['access_token']})
+        self.assertEqual(profile.json()['username'], 'new_member')
+
+    async def test_previous_pending_accounts_are_activated_on_upgrade(self):
+        account = await User.create(username='previous_member', password_hash='unused', status='pending')
+        rejected = await User.create(username='blocked_member', password_hash='unused', status='rejected')
+        await initialize_database(self.app.state.settings)
+        self.assertEqual((await User.get(id=account.id)).status, 'approved')
+        self.assertEqual((await User.get(id=rejected.id)).status, 'rejected')
+
 
     async def test_bucket_crud_uniqueness_and_ownership(self):
         first = await self.api_bucket()

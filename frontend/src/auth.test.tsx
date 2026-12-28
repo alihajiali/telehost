@@ -6,8 +6,21 @@ import { MemoryRouter } from 'react-router-dom';
 import { AuthView } from './pages';
 import { setCsrf } from './api';
 
-afterEach(()=>{cleanup();vi.unstubAllGlobals();});
+afterEach(()=>{cleanup();vi.unstubAllGlobals();window.history.replaceState({},'', '/');});
 describe('React sign in',()=>{
+ it('registers and opens the new account immediately',async()=>{
+  window.history.replaceState({},'', '/register');
+  const user=userEvent.setup(),onLogin=vi.fn(),fetchMock=vi.fn()
+   .mockResolvedValueOnce(new Response(JSON.stringify({id:'2',username:'new_member',status:'approved'}),{status:201,headers:{'Content-Type':'application/json'}}))
+   .mockResolvedValueOnce(new Response(JSON.stringify({id:'2',username:'new_member',status:'approved'}),{status:200,headers:{'Content-Type':'application/json'}}));
+  vi.stubGlobal('fetch',fetchMock);setCsrf('csrf-fixture');
+  render(<MemoryRouter initialEntries={['/register']}><AuthView theme="light" setTheme={()=>{}} onLogin={onLogin}/></MemoryRouter>);
+  await user.type(screen.getByLabelText('نام کاربری'),'new_member');
+  await user.type(screen.getByLabelText('رمز عبور'),'strong-password-123');
+  await user.click(screen.getByRole('button',{name:'ثبت‌نام و ورود'}));
+  await waitFor(()=>expect(onLogin).toHaveBeenCalledWith(expect.objectContaining({username:'new_member'})));
+  expect(fetchMock.mock.calls.map(call=>call[0])).toEqual(['/api/v1/auth/register','/api/v1/console/session']);
+ });
  it('uses the cookie session endpoint and includes the bootstrap CSRF token',async()=>{
   const user=userEvent.setup(),onLogin=vi.fn(),fetchMock=vi.fn().mockResolvedValue(new Response(JSON.stringify({id:'1',username:'alice',is_admin:false}),{status:200,headers:{'Content-Type':'application/json'}}));
   vi.stubGlobal('fetch',fetchMock);setCsrf('csrf-fixture');

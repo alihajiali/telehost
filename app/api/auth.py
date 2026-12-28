@@ -20,7 +20,7 @@ admin_router = APIRouter(prefix='/api/v1/admin', tags=['User management'], depen
 async def register(body: Registration):
     encoded = await hash_password(body.password.get_secret_value())
     try:
-        return await User.create(username=body.username.lower(), password_hash=encoded)
+        return await User.create(username=body.username.lower(), password_hash=encoded, status='approved')
     except IntegrityError:
         raise HTTPException(409, 'Username already exists')
 

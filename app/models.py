@@ -54,7 +54,7 @@ class User(models.Model):
     id = fields.UUIDField(primary_key=True)
     username = fields.CharField(max_length=64, unique=True)
     password_hash = fields.CharField(max_length=255)
-    status = fields.CharField(max_length=16, default='pending', index=True)
+    status = fields.CharField(max_length=16, default='approved', index=True)
     is_admin = fields.BooleanField(default=False)
     token_version = fields.IntField(default=0)
     created_at = fields.DatetimeField(auto_now_add=True)
