@@ -129,40 +129,30 @@ def edit_office(data, filename, changes):
 
 
 def create_office(kind):
-    """Produce a small, editable OOXML document without a separate office service."""
-    types = 'http://schemas.openxmlformats.org/package/2006/content-types'
-    rels = 'http://schemas.openxmlformats.org/package/2006/relationships'
-    docrels = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+    """Use complete OOXML templates so new files open in office suites."""
+    output = BytesIO()
     if kind == 'word':
-        main = 'word/document.xml'
-        mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml'
-        content = f'<w:document xmlns:w="{W[1:-1]}"><w:body><w:p><w:r><w:t>سند جدید</w:t></w:r></w:p><w:sectPr/></w:body></w:document>'
-        extra = {}
+        from docx import Document
+        document = Document()
+        document.add_paragraph('سند جدید')
+        document.save(output)
     elif kind == 'sheet':
-        main = 'xl/workbook.xml'
-        mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml'
-        content = f'<workbook xmlns="{S[1:-1]}" xmlns:r="{docrels}"><sheets><sheet name="برگه ۱" sheetId="1" r:id="rId1"/></sheets></workbook>'
-        extra = {
-            'xl/_rels/workbook.xml.rels': f'<Relationships xmlns="{rels}"><Relationship Id="rId1" Type="{docrels}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
-            'xl/worksheets/sheet1.xml': f'<worksheet xmlns="{S[1:-1]}"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>برگه جدید</t></is></c></row></sheetData></worksheet>',
-        }
+        from openpyxl import Workbook
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = 'برگه ۱'
+        sheet['A1'] = 'برگه جدید'
+        workbook.save(output)
     elif kind == 'slides':
-        main = 'ppt/presentation.xml'
-        mime = 'application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml'
-        content = f'<p:presentation xmlns:p="{P[1:-1]}" xmlns:a="{A[1:-1]}" xmlns:r="{docrels}"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst><p:sldSz cx="9144000" cy="5143500" type="screen16x9"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>'
-        slide = f'<p:sld xmlns:p="{P[1:-1]}" xmlns:a="{A[1:-1]}"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr><p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="700000" y="800000"/><a:ext cx="7700000" cy="1200000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="fa-IR" sz="3200"/><a:t>اسلاید جدید</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>'
-        extra = {
-            'ppt/_rels/presentation.xml.rels': f'<Relationships xmlns="{rels}"><Relationship Id="rId1" Type="{docrels}/slide" Target="slides/slide1.xml"/></Relationships>',
-            'ppt/slides/slide1.xml': slide,
-        }
+        from pptx import Presentation
+        from pptx.util import Inches, Pt
+        presentation = Presentation()
+        slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+        box = slide.shapes.add_textbox(Inches(1), Inches(1), Inches(8), Inches(1))
+        run = box.text_frame.paragraphs[0].add_run()
+        run.text = 'اسلاید جدید'
+        run.font.size = Pt(32)
+        presentation.save(output)
     else:
         raise ValueError('Unsupported Office kind')
-    overrides = ''.join(f'<Override PartName="/{path}" ContentType="{content_type}"/>' for path, content_type in
-                        [(main, mime), *[(path, 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml' if kind == 'sheet' else 'application/vnd.openxmlformats-officedocument.presentationml.slide+xml') for path in extra if path.endswith('.xml')]])
-    content_types = f'<Types xmlns="{types}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>{overrides}</Types>'
-    root_rels = f'<Relationships xmlns="{rels}"><Relationship Id="rId1" Type="{docrels}/officeDocument" Target="{main}"/></Relationships>'
-    output = BytesIO()
-    with ZipFile(output, 'w', compression=ZIP_DEFLATED) as archive:
-        for path, value in {'[Content_Types].xml': content_types, '_rels/.rels': root_rels, main: content, **extra}.items():
-            archive.writestr(path, value)
     return output.getvalue()

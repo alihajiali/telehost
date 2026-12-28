@@ -36,14 +36,16 @@ def private_headers(response):
     return response
 
 
-def spa():
+def spa(request: Request):
     index = DIST / 'index.html'
     if not index.is_file():
         raise HTTPException(503, 'Frontend is not built. Run npm ci && npm run build in frontend/.')
     response = FileResponse(index, media_type='text/html')
     private_headers(response)
     response.headers['X-Frame-Options'] = 'DENY'
-    response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'; connect-src 'self'"
+    office_origin = request.app.state.settings.onlyoffice_public_url if getattr(request.app.state.settings, 'onlyoffice_public_url', None) else ''
+    office = ' ' + office_origin.rstrip('/') if office_origin else ''
+    response.headers['Content-Security-Policy'] = f"default-src 'self'; script-src 'self'{office}; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; frame-src 'self' blob:{office}; object-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'; connect-src 'self'{office}"
     return response
 
 
@@ -217,7 +219,7 @@ async def public_content(object_id: UUID, request: Request):
 @router.get('/shared/{object_id}', include_in_schema=False)
 async def shared_file(object_id: UUID, request: Request, token: str = Query(...,max_length=4096)):
     obj,mode = await resolve_link(request,object_id,token)
-    return await objects.content(request,obj) if mode=='download' else spa()
+    return await objects.content(request,obj) if mode=='download' else spa(request)
 
 
 @router.head('/shared/{object_id}/content', include_in_schema=False)
@@ -243,7 +245,7 @@ async def brand_mark():
 
 
 @router.get('/{path:path}', include_in_schema=False)
-async def frontend(path: str):
+async def frontend(path: str, request: Request):
     if path.startswith(('api/','assets/','static/')) or '.' in path.rsplit('/',1)[-1]:
         raise HTTPException(404)
-    return spa()
+    return spa(request)

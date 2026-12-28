@@ -26,10 +26,26 @@ class Settings(BaseSettings):
     jwt_secret_key: SecretStr = Field(min_length=32)
     access_token_expire_minutes: int = Field(default=1440, ge=1, le=43200)
     public_base_url: str = 'http://localhost:8000'
+    onlyoffice_public_url: Optional[str] = None
+    onlyoffice_internal_url: str = 'http://office:80'
+    onlyoffice_app_url: str = 'http://app:8000'
+    onlyoffice_jwt_secret: Optional[SecretStr] = None
     database_url: str
     max_file_bytes: int = Field(default=5_000_000_000, gt=0, le=5_000_000_000)
     host: str = '127.0.0.1'
     port: int = 8000
+
+    @field_validator('onlyoffice_public_url', 'onlyoffice_internal_url', 'onlyoffice_app_url')
+    @classmethod
+    def validate_office_url(cls, value):
+        if value == '':
+            return None
+        if value is not None:
+            from urllib.parse import urlsplit
+            parsed = urlsplit(value)
+            if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password or parsed.path not in ('', '/') or parsed.query or parsed.fragment:
+                raise ValueError('Office URLs must be HTTP(S) origins without a path')
+        return value
 
     @field_validator('bot_proxy_url', 'telegram_proxy_url', 'bale_proxy_url')
     @classmethod
@@ -52,4 +68,7 @@ class Settings(BaseSettings):
     def validate_bot_credentials(self):
         if not self.bot_token.get_secret_value().strip() or not self.chat_id.strip():
             raise ValueError('BOT_TOKEN and CHAT_ID must not be empty')
+        if self.onlyoffice_public_url and (self.onlyoffice_jwt_secret is None or
+                                            len(self.onlyoffice_jwt_secret.get_secret_value()) < 32):
+            raise ValueError('ONLYOFFICE_JWT_SECRET must contain at least 32 characters when Office is enabled')
         return self

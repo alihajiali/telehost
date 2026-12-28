@@ -23,11 +23,88 @@ from app.api.buckets import default_bucket, owned_bucket
 from app.security import current_user
 from app.schemas import DownloadRequest, ObjectInfo, ObjectRename, VisibilityUpdate, StarUpdate, TrashUpdate, OfficeCopy, OfficeCreate
 from app.office import edit_office, office_kind, create_office, MAX_OFFICE_BYTES
+from app.onlyoffice import (editor_configuration, enabled as onlyoffice_enabled,
+                            verify_exchange, verify_callback, download_saved)
+from app.office import inspect_office
 from app.storage.base import StorageError
 from app.storage.bot_api import BotAPIStorage
 from app.storage.manifest import object_message_ids
 
 router = APIRouter(prefix='/api/v1', tags=['Objects'])
+
+
+@router.get('/objects/{object_id}/office-editor')
+async def office_editor(object_id: UUID, request: Request, user: User = Depends(current_user)):
+    obj = await metadata(object_id, user)
+    if obj.deleting or obj.trashed_at or not office_kind(obj.filename):
+        raise HTTPException(422, 'Office editor is unavailable for this file')
+    result = editor_configuration(request.app.state.settings, obj, user)
+    if result is None:
+        raise HTTPException(503, 'Office editor is not configured')
+    return result
+
+
+@router.get('/office/transfer/{object_id}')
+async def office_transfer(object_id: UUID, token: str, request: Request):
+    obj = await StoredObject.get_or_none(id=object_id)
+    if obj is None or obj.deleting or obj.trashed_at or not office_kind(obj.filename):
+        raise HTTPException(404, 'Document not found')
+    verify_exchange(request.app.state.settings, token, obj, 'read')
+    if obj.size > MAX_OFFICE_BYTES:
+        raise HTTPException(413, 'Office document is too large')
+    target = await fetch_object(request, obj)
+    try:
+        data = await asyncio.to_thread(target.read, MAX_OFFICE_BYTES + 1)
+    finally:
+        target.close()
+    if len(data) > MAX_OFFICE_BYTES:
+        raise HTTPException(413, 'Office document is too large')
+    return Response(data, media_type=file_media_type(obj.filename),
+                    headers={'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'})
+
+
+@router.post('/office/callback/{object_id}')
+async def office_callback(object_id: UUID, token: str, request: Request):
+    settings = request.app.state.settings
+    if not onlyoffice_enabled(settings):
+        raise HTTPException(503, 'Office editor is not configured')
+    raw = await request.body()
+    if len(raw) > 64 * 1024:
+        raise HTTPException(413, 'Office callback is too large')
+    try:
+        import json
+        body = json.loads(raw)
+        if not isinstance(body, dict):
+            raise ValueError('Invalid callback')
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise HTTPException(400, 'Invalid Office callback') from exc
+    verify_callback(settings, body, request.headers.get('authorization', ''))
+    obj = await StoredObject.get_or_none(id=object_id)
+    if obj is None or obj.deleting or obj.trashed_at or not office_kind(obj.filename):
+        raise HTTPException(404, 'Document not found')
+    claim = verify_exchange(settings, token, obj, 'save')
+    if body.get('key') != claim['key']:
+        raise HTTPException(403, 'Office document key does not match')
+    if body.get('status') != 2:
+        return {'error': 0}
+    if not isinstance(body.get('url'), str):
+        raise HTTPException(422, 'Office download URL is missing')
+    owner = await User.get_or_none(id=obj.owner_id, status='approved')
+    if owner is None:
+        raise HTTPException(403, 'Document owner is unavailable')
+    stem, dot, extension = obj.filename.rpartition('.')
+    name = f'{stem or obj.filename} (edited-{claim["key"][:12]}){dot}{extension}'
+    if await StoredObject.filter(bucket_id=obj.bucket_id, key=make_key(obj.key.rpartition('/')[0], name)).exists():
+        return {'error': 0}
+    data = await download_saved(settings, body['url'])
+    await asyncio.to_thread(inspect_office, data, obj.filename)
+    temp = SpooledTemporaryFile(max_size=1024 * 1024)
+    temp.write(data)
+    temp.seek(0)
+    await upload(request, UploadFile(file=temp, filename=name),
+                 prefix=obj.key.rpartition('/')[0], name=name, user=owner,
+                 bucket_id=obj.bucket_id, visibility='private')
+    return {'error': 0}
 
 
 @router.post('/office/create', response_model=ObjectInfo, status_code=201)

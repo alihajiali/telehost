@@ -1,5 +1,8 @@
 from io import BytesIO
 from zipfile import ZipFile
+from docx import Document
+from openpyxl import load_workbook
+from pptx import Presentation
 
 from test_console import ConsoleCase
 from app.office import inspect_office, edit_office, create_office
@@ -16,7 +19,10 @@ def package(path, xml):
 
 class OfficeTest(ConsoleCase):
     async def test_create_office_files_in_selected_folder(self):
-        self.app.state.settings.max_file_bytes = 20_000
+        self.app.state.settings.max_file_bytes = 100_000
+        self.assertIn('سند جدید', [p.text for p in Document(BytesIO(create_office('word'))).paragraphs])
+        self.assertEqual(load_workbook(BytesIO(create_office('sheet'))).active['A1'].value, 'برگه جدید')
+        self.assertEqual(Presentation(BytesIO(create_office('slides'))).slides[0].shapes[0].text, 'اسلاید جدید')
         bucket = await self.api_bucket()
         for kind, extension in [('word', 'docx'), ('sheet', 'xlsx'), ('slides', 'pptx')]:
             with self.subTest(kind=kind):
