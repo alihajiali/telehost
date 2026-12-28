@@ -23,3 +23,15 @@
 .storage-divider{height:1px;background:var(--line);margin:2px 0 7px}
 
 .file-thumbnail>img{width:100%;height:100%;object-fit:contain;background:var(--surface)}
+
+/* Keep the application inside the viewport; long file lists scroll in the content pane. */
+html,body,#root{width:100%;height:100%;overflow:hidden}
+.drive-app{height:100dvh;min-height:0;overflow:hidden}
+.drive-main{height:calc(100dvh - var(--header) - 8px);min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
+.table-scroll{max-width:100%;overflow-x:hidden}
+.drive-table{width:100%;table-layout:fixed}
+.drive-table th,.drive-table td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.file-table .name-cell,.file-table .owner-cell,.file-table .date-cell,.file-table .size-cell,.file-table .location-cell,.file-table .actions-cell{min-width:0}
+.entry-name{min-width:0}.entry-name>span[title]{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:700px){.users-page .drive-table{min-width:0}.users-page .drive-table th:nth-child(3),.users-page .drive-table td:nth-child(3){display:none}.users-page .drive-table th,.users-page .drive-table td{padding:7px 3px;font-size:10px}.drive-main{height:calc(100dvh - var(--header) - 8px)}}
+@media(max-width:420px){.users-page .drive-table th:nth-child(4),.users-page .drive-table td:nth-child(4){display:none}}

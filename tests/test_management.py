@@ -226,10 +226,15 @@ class ManagementTest(ConsoleCase):
         storage._call = AsyncMock(return_value={'document': {'file_id': 'file-one'}, 'message_id':9, 'chat': {'id':-100123}})
         uploaded = await storage._upload_one(BytesIO(b'hello'), 'a.txt', 'application/octet-stream')
         self.assertEqual(uploaded.chat_id, '-100123')
+        storage._upload_one = AsyncMock(return_value=RemoteObject('single', 3, chat_id='-100123'))
+        await storage.upload(BytesIO(b'hello'), 'picture.png', 'image/png')
+        self.assertEqual(storage._upload_one.await_args.args[1:], ('telehost-data.bin', 'application/octet-stream'))
         storage.chunk_bytes = 3
         storage._upload_one = AsyncMock(side_effect=[RemoteObject('one', 1, chat_id='-100123'), RemoteObject('two', 2, chat_id='-100123')])
         with patch('app.storage.bot_api.asyncio.sleep', new=AsyncMock()):
             chunked = await storage.upload(BytesIO(b'abcdef'), 'a.txt', 'application/octet-stream')
+        self.assertEqual([call.args[1] for call in storage._upload_one.await_args_list],
+                         ['telehost-part-0001-of-0002.bin', 'telehost-part-0002-of-0002.bin'])
         self.assertEqual(chunked.chat_id, '-100123')
         self.assertEqual(object_message_ids(chunked.file_id, chunked.message_id), [1, 2])
         self.app.state.storage.upload = AsyncMock(return_value=chunked)

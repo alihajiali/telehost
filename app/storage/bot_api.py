@@ -42,6 +42,9 @@ class BotAPIStorage:
             raise StorageError(f'{self.name} is unavailable') from exc
 
     async def upload(self, file, filename, content_type):
+        # Keep the original name and MIME only in StoredObject metadata. Bot APIs
+        # receive an opaque document so their file-type filters cannot reject it.
+        filename, content_type = 'telehost-data.bin', 'application/octet-stream'
         size = await asyncio.to_thread(file.seek, 0, 2)
         await asyncio.to_thread(file.seek, 0)
         if size <= self.chunk_bytes:
@@ -58,7 +61,7 @@ class BotAPIStorage:
                     part_size = await asyncio.to_thread(self._copy_part, file, part)
                     if part_size == 0:
                         raise StorageError('Unexpected end of uploaded file')
-                    remote = await self._upload_one(part, f'part-{index + 1:04d}-of-{count:04d}', content_type)
+                    remote = await self._upload_one(part, f'telehost-part-{index + 1:04d}-of-{count:04d}.bin', content_type)
                     parts.append({'file_id': remote.file_id, 'message_id': remote.message_id, 'size': part_size,
                                   'chat_id': remote.chat_id})
                     if len({part['chat_id'] for part in parts}) > 1:
