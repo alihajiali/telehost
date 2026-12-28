@@ -23,6 +23,11 @@
 .storage-divider{height:1px;background:var(--line);margin:2px 0 7px}
 
 .file-thumbnail>img{width:100%;height:100%;object-fit:contain;background:var(--surface)}
+.brand{direction:rtl}
+.brand>img{width:35px;height:35px;flex-shrink:0}
+.drive-sidebar nav>button>img{width:20px;height:20px;flex-shrink:0}
+.auth-app-icon img{width:54px;height:54px}
+@media(max-width:700px){.brand>img{width:29px;height:29px}}
 
 /* Keep the application inside the viewport; long file lists scroll in the content pane. */
 html,body,#root{width:100%;height:100%;overflow:hidden}
