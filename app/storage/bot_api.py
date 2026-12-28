@@ -2,6 +2,7 @@ from __future__ import annotations
 from typing import Optional
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -15,8 +16,9 @@ from app.storage.base import RemoteObject, StorageError
 class BotAPIStorage:
     name: str
     origin: str
-    chunk_bytes = 20_000_000
+    chunk_bytes = 5_000_000
     manifest_prefix = "telehost:chunks:v1:"
+    range_manifest_prefix = "telehost:chunks:v2:"
 
     def __init__(self, session: aiohttp.ClientSession, token: str, chat_id: str, proxy: Optional[str] = None):
         self.session = session
@@ -70,9 +72,13 @@ class BotAPIStorage:
                     part_size = await asyncio.to_thread(self._copy_part, file, part)
                     if part_size == 0:
                         raise StorageError('Unexpected end of uploaded file')
+                    digest = hashlib.sha256()
+                    while block := part.read(64 * 1024):
+                        digest.update(block)
+                    part.seek(0)
                     remote = await self._upload_one(part, f'telehost-part-{index + 1:04d}-of-{count:04d}.bin', content_type)
                     parts.append({'file_id': remote.file_id, 'message_id': remote.message_id, 'size': part_size,
-                                  'chat_id': remote.chat_id})
+                                  'chat_id': remote.chat_id, 'sha256': digest.hexdigest()})
                     if len({part['chat_id'] for part in parts}) > 1:
                         raise StorageError('Storage destination changed during upload')
             if sum(part['size'] for part in parts) != size:
@@ -84,7 +90,7 @@ class BotAPIStorage:
                 except StorageError:
                     logging.getLogger(__name__).error('Failed to clean up uploaded part %s', part['message_id'])
             raise
-        manifest = self.manifest_prefix + json.dumps(parts, separators=(',', ':'))
+        manifest = self.range_manifest_prefix + json.dumps(parts, separators=(',', ':'))
         return RemoteObject(manifest, parts[0]['message_id'], tuple(part['message_id'] for part in parts),
                             chat_id=parts[0]['chat_id'])
 
@@ -100,7 +106,10 @@ class BotAPIStorage:
         return size
 
     async def download(self, remote_id, target, limit):
-        if not remote_id.startswith(self.manifest_prefix):
+        if remote_id.startswith(self.range_manifest_prefix):
+            parts, total = self._range_parts(remote_id, limit)
+            await self.download_range(remote_id, target, limit, 0, total - 1)
+        elif not remote_id.startswith(self.manifest_prefix):
             await self._download_one(remote_id, target, limit)
         else:
             try:
@@ -111,7 +120,7 @@ class BotAPIStorage:
                 for part in parts:
                     if (not isinstance(part, dict) or not isinstance(part.get('file_id'), str)
                             or not part['file_id'] or type(part.get('size')) is not int
-                            or not 1 <= part['size'] <= self.chunk_bytes):
+                            or not 1 <= part['size'] <= 20_000_000):
                         raise ValueError
                     total += part['size']
                 if total > limit:
@@ -123,6 +132,63 @@ class BotAPIStorage:
                 if received != part['size']:
                     raise StorageError('Downloaded part has an incorrect size')
         await asyncio.to_thread(target.seek, 0)
+
+    def _range_parts(self, remote_id, limit):
+        try:
+            parts = json.loads(remote_id[len(self.range_manifest_prefix):])
+            if not isinstance(parts, list) or not parts or len(parts) > 2000:
+                raise ValueError
+            total = 0
+            for index, part in enumerate(parts):
+                if (not isinstance(part, dict) or not isinstance(part.get('file_id'), str)
+                        or not part['file_id'] or type(part.get('size')) is not int
+                        or not 1 <= part['size'] <= 20_000_000
+                        or (index < len(parts) - 1 and part['size'] != parts[0]['size'])
+                        or not isinstance(part.get('sha256'), str)
+                        or not re.fullmatch(r'[0-9a-f]{64}', part['sha256'])):
+                    raise ValueError
+                total += part['size']
+            if total > limit:
+                raise StorageError('Remote file exceeds size limit')
+            return parts, total
+        except (ValueError, TypeError) as exc:
+            raise StorageError('Invalid file part manifest') from exc
+
+    async def download_range(self, remote_id, target, limit, start, end):
+        if not remote_id.startswith(self.range_manifest_prefix):
+            return False
+        parts, total = self._range_parts(remote_id, limit)
+        if not 0 <= start <= end < total:
+            raise StorageError('Invalid file range')
+        offset = 0
+        for part in parts:
+            part_end = offset + part['size'] - 1
+            if part_end < start:
+                offset += part['size']
+                continue
+            if offset > end:
+                break
+            with SpooledTemporaryFile(max_size=1024 * 1024) as downloaded:
+                received = await self._download_one(part['file_id'], downloaded, part['size'])
+                if received != part['size']:
+                    raise StorageError('Downloaded part has an incorrect size')
+                downloaded.seek(0)
+                digest = hashlib.sha256()
+                while block := downloaded.read(64 * 1024):
+                    digest.update(block)
+                if digest.hexdigest() != part['sha256']:
+                    raise StorageError('Downloaded part failed integrity check')
+                downloaded.seek(max(0, start - offset))
+                remaining = min(part_end, end) - max(offset, start) + 1
+                while remaining:
+                    block = downloaded.read(min(64 * 1024, remaining))
+                    if not block:
+                        raise StorageError('Downloaded part is incomplete')
+                    await asyncio.to_thread(target.write, block)
+                    remaining -= len(block)
+            offset += part['size']
+        await asyncio.to_thread(target.seek, 0)
+        return True
 
     async def _upload_one(self, file, filename, content_type):
         form = aiohttp.FormData()

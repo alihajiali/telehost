@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = Field(default=1440, ge=1, le=43200)
     public_base_url: str = 'http://localhost:8000'
     database_url: str
-    max_file_bytes: int = Field(default=500_000_000, gt=0, le=2_000_000_000)
+    max_file_bytes: int = Field(default=5_000_000_000, gt=0, le=5_000_000_000)
     host: str = '127.0.0.1'
     port: int = 8000
 

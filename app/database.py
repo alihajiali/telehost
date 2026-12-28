@@ -11,7 +11,11 @@ async def initialize_database(config):
     connection = Tortoise.get_connection('default')
     mysql = connection.capabilities.dialect == 'mysql'
     if mysql:
-        columns = {row['Field'] for row in await connection.execute_query_dict('SHOW COLUMNS FROM `objects`')}
+        column_rows = await connection.execute_query_dict('SHOW COLUMNS FROM `objects`')
+        columns = {row['Field'] for row in column_rows}
+        remote_type = next((row['Type'].lower() for row in column_rows if row['Field'] == 'remote_id'), '')
+        if remote_type and remote_type != 'longtext':
+            await connection.execute_query('ALTER TABLE `objects` MODIFY COLUMN `remote_id` LONGTEXT NOT NULL')
         if 'owner_id' not in columns:
             await connection.execute_query('ALTER TABLE `objects` ADD COLUMN `owner_id` CHAR(36) NULL')
         if 'bucket_id' not in columns:
