@@ -12,6 +12,10 @@ services:
       PUBLIC_BASE_URL: https://drive.borna-dev.ir
       MAX_FILE_BYTES: "5000000000"
       DATABASE_URL: ${DOCKER_DATABASE_URL:?Set DOCKER_DATABASE_URL in .env}
+      ONLYOFFICE_PUBLIC_URL: ${ONLYOFFICE_PUBLIC_URL:-}
+      ONLYOFFICE_INTERNAL_URL: http://office:80
+      ONLYOFFICE_APP_URL: http://app:8000
+      ONLYOFFICE_JWT_SECRET: ${ONLYOFFICE_JWT_SECRET:-}
     ports:
       - "${HTTP_PORT:-8030}:8000"
     extra_hosts:
@@ -20,3 +24,20 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+  office:
+    image: onlyoffice/documentserver:latest
+    profiles: [office]
+    restart: unless-stopped
+    environment:
+      JWT_ENABLED: "true"
+      JWT_SECRET: ${ONLYOFFICE_JWT_SECRET:-}
+      ALLOW_PRIVATE_IP_ADDRESS: "true"
+    ports:
+      - "127.0.0.1:${ONLYOFFICE_HTTP_PORT:-8031}:80"
+    volumes:
+      - office_data:/var/www/onlyoffice/Data
+      - office_cache:/var/lib/onlyoffice/documentserver/App_Data/cache/files
+
+volumes:
+  office_data:
+  office_cache:

@@ -31,8 +31,37 @@ export function PreviewViewer({data,onSaved}:{data:PreviewData;onSaved?:(file:Dr
  if(data.preview_kind==='video')return <video className="preview-video" src={data.content_url} controls controlsList="nodownload" disablePictureInPicture preload="metadata" playsInline/>;
  if(data.preview_kind==='audio')return <div className="audio-preview"><FileAudio size={85} strokeWidth={1}/><h2>{data.file.filename}</h2><audio controls controlsList="nodownload" src={data.content_url} preload="metadata"/></div>;
  if(data.preview_kind==='text')return <div className="text-viewer">{data.truncated&&<p>نمایش ۲۵۶ کیلوبایت ابتدای فایل</p>}<pre dir="ltr">{data.text}</pre></div>;
- if(data.preview_kind==='office')return <OfficeEditor key={data.file.id} data={data} onSaved={onSaved}/>;
+ if(data.preview_kind==='office')return onSaved&&data.office_editor_available?<OfficeSuite key={data.file.id} data={data}/>:<OfficeEditor key={data.file.id} data={data} onSaved={onSaved}/>;
  return <div className="unsupported"><File size={70} strokeWidth={1}/><h2>پیش‌نمایش در دسترس نیست</h2><p>{data.download_url?"برای مشاهده این فرمت، فایل را دانلود کنید.":"پیش‌نمایش برای این فرمت در دسترس نیست."}</p>{data.download_url&&<a className="button filled" href={data.download_url}><Download size={18}/>دانلود فایل</a>}</div>;
+}
+interface OfficeConfiguration {api_url:string;config:Record<string,unknown>}
+interface OfficeInstance {destroyEditor:()=>void}
+type OfficeWindow=Window & {DocsAPI?:{DocEditor:new(id:string,config:Record<string,unknown>)=>OfficeInstance}};
+const officeScripts=new Map<string,Promise<void>>();
+function loadOfficeScript(url:string):Promise<void>{
+ if((window as OfficeWindow).DocsAPI)return Promise.resolve();
+ const cached=officeScripts.get(url);if(cached)return cached;
+ const loading=new Promise<void>((resolve,reject)=>{
+  const script=document.createElement('script');script.src=url;script.async=true;
+  script.onload=()=>resolve();script.onerror=()=>{script.remove();officeScripts.delete(url);reject(new Error('بارگذاری ویرایشگر Office انجام نشد.'));};
+  document.head.appendChild(script);
+ });
+ officeScripts.set(url,loading);return loading;
+}
+function OfficeSuite({data}:{data:PreviewData}){
+ const [error,setError]=useState(''),[loading,setLoading]=useState(true);
+ useEffect(()=>{
+  let active=true;let editor:OfficeInstance|undefined;
+  void api<OfficeConfiguration>(`/api/v1/objects/${data.file.id}/office-editor`).then(async({api_url,config})=>{
+   await loadOfficeScript(api_url);
+   if(!active)return;
+   const constructor=(window as OfficeWindow).DocsAPI?.DocEditor;
+   if(!constructor)throw new Error('ویرایشگر Office آماده نشد.');
+   editor=new constructor('onlyoffice-editor',config);setLoading(false);
+  }).catch((reason:Error)=>{if(active){setError(reason.message);setLoading(false);}});
+  return()=>{active=false;editor?.destroyEditor();};
+ },[data.file.id]);
+ return <div className="office-suite">{loading&&<Spinner label="در حال باز کردن ویرایشگر Office…"/>}{error?<div className="unsupported"><FileText size={54}/><p>{error}</p><p>برای ویرایش می‌توانید فایل را دانلود کنید.</p></div>:<div id="onlyoffice-editor" className="office-suite-frame"/>}</div>;
 }
 function OfficeEditor({data,onSaved}:{data:PreviewData;onSaved?:(file:DriveFile)=>void}) {
  const [changes,setChanges]=useState<Record<string,string>>({}),[busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -47,7 +76,7 @@ export function PreviewOverlay({file,onClose,onDetails,onShare,onSaved}:{file:Dr
  useEffect(()=>{let alive=true;api<PreviewData>(`/api/v1/console/objects/${file.id}/preview`).then(d=>{if(alive)setData({...d,download_url:`/files/${file.id}/download`});}).catch(e=>{if(alive)setError(e.message);});return()=>{alive=false;};},[file.id]);
  useEffect(()=>{root.current?.querySelector<HTMLButtonElement>('button')?.focus();},[]);
  useEffect(()=>{const handler=(e:KeyboardEvent)=>{if(document.querySelector('dialog[open]'))return;if(e.key==='Escape')onClose();if(e.key==='Tab'){const elements=Array.from(document.querySelectorAll<HTMLElement>('.preview-overlay button:not([disabled]),.preview-overlay a[href],.preview-overlay iframe,.preview-overlay video,.preview-overlay audio,.details-drawer button'));if(!elements.length)return;const first=elements[0],last=elements[elements.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}};window.addEventListener('keydown',handler);return()=>window.removeEventListener('keydown',handler);},[onClose]);
- return <div ref={root} className="preview-overlay" role="dialog" aria-modal="true" aria-label={`پیش‌نمایش ${file.filename}`}><header><div><button className="icon-button" onClick={onClose} aria-label="بستن پیش‌نمایش"><X/></button><FileIcon name={file.filename}/><strong>{file.filename}</strong></div><div><button onClick={onShare}>اشتراک‌گذاری</button><button onClick={onDetails}>جزئیات</button><a className="icon-button" href={`/files/${file.id}/download`} aria-label="دانلود"><Download/></a></div></header><main>{error?<div className="unsupported"><p>{error}</p></div>:data?<PreviewViewer data={data} onSaved={onSaved}/>:<Spinner label="در حال آماده‌سازی پیش‌نمایش…"/>}</main></div>;
+ return <div ref={root} className={`preview-overlay ${data?.preview_kind==='office'&&data.office_editor_available?'office-full':''}`} role="dialog" aria-modal="true" aria-label={`پیش‌نمایش ${file.filename}`}><header><div><button className="icon-button" onClick={onClose} aria-label="بستن پیش‌نمایش"><X/></button><FileIcon name={file.filename}/><strong>{file.filename}</strong>{data?.preview_kind==='office'&&data.office_editor_available&&<span className="office-save-hint">ذخیرهٔ خودکار · نسخهٔ ویرایش‌شده پس از بستن در پوشه ظاهر می‌شود</span>}</div><div><button onClick={onShare}>اشتراک‌گذاری</button><button onClick={onDetails}>جزئیات</button><a className="icon-button" href={`/files/${file.id}/download`} aria-label="دانلود"><Download/></a></div></header><main>{error?<div className="unsupported"><p>{error}</p></div>:data?<PreviewViewer data={data} onSaved={onSaved}/>:<Spinner label="در حال آماده‌سازی پیش‌نمایش…"/>}</main></div>;
 }
 export function FolderIcon({size:dimension=22}:{size?:number}){return <Folder size={dimension} fill="currentColor" strokeWidth={.8} className="folder-icon"/>;}
 export function FileSize({value}:{value:number}) {return <bdi>{size(value)}</bdi>;}

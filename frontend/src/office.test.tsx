@@ -28,3 +28,15 @@ it('saves an edited Office copy through the owner API',async()=>{
  expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/objects/file-id/office-copy');
  expect(JSON.parse(fetchMock.mock.calls[0][1].body).changes).toEqual([{path:'word/document.xml',id:'0',text:'After'}]);
 });
+
+it('opens the full Office suite when the server enables it',async()=>{
+ const destroyEditor=vi.fn(),DocEditor=vi.fn().mockImplementation(function(){return {destroyEditor};});
+ vi.stubGlobal('DocsAPI',{DocEditor});
+ const fetchMock=vi.fn().mockResolvedValue(new Response(JSON.stringify({api_url:'https://office.example.test/api.js',config:{documentType:'word'}}),{status:200,headers:{'Content-Type':'application/json'}}));
+ vi.stubGlobal('fetch',fetchMock);
+ const view=render(<PreviewViewer data={{...document,office_editor_available:true}} onSaved={vi.fn()}/>);
+ await waitFor(()=>expect(DocEditor).toHaveBeenCalledWith('onlyoffice-editor',{documentType:'word'}));
+ expect(screen.queryByRole('textbox')).toBeNull();
+ expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/objects/file-id/office-editor');
+ view.unmount();expect(destroyEditor).toHaveBeenCalledOnce();
+});
