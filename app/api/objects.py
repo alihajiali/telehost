@@ -21,12 +21,25 @@ from app.models import StoredObject, User
 from app.models import Bucket
 from app.api.buckets import default_bucket, owned_bucket
 from app.security import current_user
-from app.schemas import DownloadRequest, ObjectInfo, ObjectRename, VisibilityUpdate, StarUpdate, TrashUpdate
+from app.schemas import DownloadRequest, ObjectInfo, ObjectRename, VisibilityUpdate, StarUpdate, TrashUpdate, OfficeCopy, OfficeCreate
+from app.office import edit_office, office_kind, create_office, MAX_OFFICE_BYTES
 from app.storage.base import StorageError
 from app.storage.bot_api import BotAPIStorage
 from app.storage.manifest import object_message_ids
 
 router = APIRouter(prefix='/api/v1', tags=['Objects'])
+
+
+@router.post('/office/create', response_model=ObjectInfo, status_code=201)
+async def new_office(body: OfficeCreate, request: Request, user: User = Depends(current_user)):
+    label, extension = {'word': ('سند جدید', 'docx'), 'sheet': ('صفحه جدید', 'xlsx'),
+                        'slides': ('ارائه جدید', 'pptx')}[body.kind]
+    name = f'{label} {uuid4().hex[:6]}.{extension}'
+    temp = SpooledTemporaryFile(max_size=1024 * 1024)
+    temp.write(create_office(body.kind))
+    temp.seek(0)
+    return await upload(request, UploadFile(file=temp, filename=name), prefix=body.prefix,
+                        name=name, user=user, bucket_id=body.bucket_id, visibility='private')
 
 def make_key(prefix: str, filename: str) -> str:
     parts = prefix.strip('/').split('/') if prefix.strip('/') else []
@@ -115,6 +128,29 @@ async def metadata(object_id: UUID, user: User = Depends(current_user)):
     if obj is None:
         raise HTTPException(404, 'Object not found')
     return obj
+
+
+@router.post('/objects/{object_id}/office-copy', response_model=ObjectInfo, status_code=201)
+async def office_copy(object_id: UUID, body: OfficeCopy, request: Request, user: User = Depends(current_user)):
+    obj = await metadata(object_id, user)
+    if obj.deleting or obj.trashed_at or not office_kind(obj.filename):
+        raise HTTPException(422, 'Office quick editor is unavailable for this file')
+    if obj.size > MAX_OFFICE_BYTES:
+        raise HTTPException(413, 'Office document is too large for quick editing')
+    original = await fetch_object(request, obj)
+    try:
+        data = await asyncio.to_thread(original.read, MAX_OFFICE_BYTES + 1)
+    finally:
+        original.close()
+    edited = await asyncio.to_thread(edit_office, data, obj.filename, body.changes)
+    stem, dot, extension = obj.filename.rpartition('.')
+    name = f'{stem or obj.filename} (edited-{uuid4().hex[:6]}){dot}{extension}'
+    temp = SpooledTemporaryFile(max_size=1024 * 1024)
+    temp.write(edited)
+    temp.seek(0)
+    return await upload(request, UploadFile(file=temp, filename=name),
+                        prefix=obj.key.rpartition('/')[0], name=name, user=user,
+                        bucket_id=obj.bucket_id, visibility='private')
 
 
 @router.patch('/objects/{object_id}', response_model=ObjectInfo)
@@ -298,15 +334,36 @@ async def content(request: Request, obj: StoredObject, *, inline=False, media_ty
     range_header = request.headers.get('range')
     if range_header and request.headers.get('if-range', etag) == etag and request.method != 'HEAD':
         start, end = byte_range(range_header, obj.size)
+        if inline and media_type.startswith(('video/', 'audio/')):
+            end = min(end, start + 5_000_000 - 1)
         status_code = 206
         headers['Content-Range'] = f'bytes {start}-{end}/{obj.size}'
         headers['Content-Length'] = str(end - start + 1)
     if request.method == 'HEAD':
         return Response(media_type=media_type, headers=headers)
-    # The backend currently downloads and verifies the whole object, including for a byte range.
-    target = await fetch_object(request, obj)
+    target = None
+    partial = False
+    if status_code == 206:
+        backend = request.app.state.storages.get(obj.backend)
+        if backend is None:
+            raise HTTPException(503, 'Storage service is unavailable')
+        if hasattr(backend, 'download_range'):
+            target = SpooledTemporaryFile(max_size=1024 * 1024)
+            try:
+                partial = await backend.download_range(obj.remote_id, target,
+                                                       request.app.state.settings.max_file_bytes, start, end)
+                if partial and target.seek(0, 2) != end - start + 1:
+                    raise StorageError('Downloaded range has an incorrect size')
+            except BaseException:
+                target.close()
+                raise
+            if not partial:
+                target.close()
+                target = None
+    if target is None:
+        target = await fetch_object(request, obj)
     try:
-        target.seek(start)
+        target.seek(0 if partial else start)
     except BaseException:
         target.close()
         raise

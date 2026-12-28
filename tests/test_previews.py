@@ -34,6 +34,36 @@ class PreviewTest(ConsoleCase):
         await self.login('admin')
         self.assertEqual((await self.client.get(f"/api/v1/console/objects/{obj['id']}/preview")).status_code, 404)
 
+    async def test_video_range_uses_partial_backend_when_available(self):
+        data = b'abcdefghijklmnopqrstuvwxyz'
+        obj = (await self.api_upload(name='movie.mp4', data=data)).json()
+        async def selected(remote_id, target, limit, start, end):
+            target.write(data[start:end + 1])
+            target.seek(0)
+            return True
+        with patch.object(self.app.state.storage, 'download_range', new=selected, create=True), \
+             patch.object(self.app.state.storage, 'download', side_effect=AssertionError('full download')):
+            response = await self.client.get(f"/api/v1/objects/{obj['id']}/preview",
+                                             headers={**self.headers(), 'Range': 'bytes=11-15'})
+        self.assertEqual(response.status_code, 206)
+        self.assertEqual(response.content, data[11:16])
+        self.assertEqual(response.headers['content-range'], 'bytes 11-15/26')
+
+    async def test_open_ended_video_range_is_bounded_for_seek(self):
+        self.app.state.settings.max_file_bytes = 6_000_000
+        data = b'v' * 5_000_010
+        obj = (await self.api_upload(name='long.mp4', data=data)).json()
+        async def selected(remote_id, target, limit, start, end):
+            target.write(data[start:end + 1])
+            target.seek(0)
+            return True
+        with patch.object(self.app.state.storage, 'download_range', new=selected, create=True):
+            response = await self.client.get(f"/api/v1/objects/{obj['id']}/preview",
+                                             headers={**self.headers(), 'Range': 'bytes=0-'})
+        self.assertEqual(response.status_code, 206)
+        self.assertEqual(response.headers['content-range'], 'bytes 0-4999999/5000010')
+        self.assertEqual(len(response.content), 5_000_000)
+
     async def test_media_previews_range_and_head_responses(self):
         await self.login('alice')
         for name, kind, mime in [('photo.png', 'image', 'image/png'), ('movie.mp4', 'video', 'video/mp4'),

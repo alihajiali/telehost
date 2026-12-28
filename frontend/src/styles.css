@@ -23,6 +23,7 @@
 .storage-divider{height:1px;background:var(--line);margin:2px 0 7px}
 
 .file-thumbnail>img{width:100%;height:100%;object-fit:contain;background:var(--surface)}
+.office-viewer{width:min(880px,100%);height:100%;overflow:auto;background:var(--surface);color:var(--ink);border-radius:16px;padding:20px;box-shadow:0 12px 35px #0003}.office-viewer>header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}.office-viewer>header>div{display:grid}.office-viewer>header strong{font-size:17px}.office-viewer>header span{color:var(--muted)}.office-viewer>section{padding:16px;margin:12px 0;border:1px solid var(--line);border-radius:12px}.office-viewer h2{margin-bottom:14px;font-size:15px}.office-items{display:grid;gap:10px}.office-item{display:grid;gap:3px;min-width:0}.office-item small{color:var(--muted);font:11px ui-monospace,monospace}.office-item textarea{width:100%;min-height:44px;padding:9px 11px;background:var(--surface);color:var(--ink);border:1px solid var(--line-strong);border-radius:8px;resize:vertical;direction:auto}.office-item p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:2}.office-sheet .office-items{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}.office-slides>section{min-height:180px;background:var(--surface-2)}@media(max-width:600px){.office-viewer{padding:13px;border-radius:10px}.office-viewer>section{padding:11px}}
 .brand{direction:rtl}
 .brand>img{width:35px;height:35px;flex-shrink:0}
 .drive-sidebar nav>button>img{width:20px;height:20px;flex-shrink:0}

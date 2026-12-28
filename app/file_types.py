@@ -3,6 +3,9 @@ import mimetypes
 from pathlib import PurePath
 
 TEXT_PREVIEW_BYTES = 256 * 1024
+OFFICE_TYPES = {'.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation'}
 
 IMAGE_TYPES = {
     '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
@@ -24,6 +27,8 @@ def preview_info(filename):
             return {'kind': kind, 'media_type': types[extension]}
     if extension == '.pdf':
         return {'kind': 'pdf', 'media_type': 'application/pdf'}
+    if extension in OFFICE_TYPES:
+        return {'kind': 'office', 'media_type': OFFICE_TYPES[extension]}
     if extension in TEXT_EXTENSIONS or filename.lower() in {'.env', '.gitignore', 'dockerfile', 'makefile'}:
         return {'kind': 'text', 'media_type': 'text/plain'}
     return {'kind': None, 'media_type': 'application/octet-stream'}

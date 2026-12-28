@@ -6,6 +6,7 @@ export function kind(filename:string) { const ext=filename.split('.').pop()?.toL
  if(['mp4','webm','ogv','mov'].includes(ext))return 'video';
  if(['mp3','wav','ogg','m4a','aac','flac','opus'].includes(ext))return 'audio';
  if(ext==='pdf')return 'pdf';
+ if(['docx','xlsx','pptx'].includes(ext))return 'office';
  if(['txt','md','csv','log','json','xml','yaml','yml','toml','ini','conf','py','js','ts','jsx','tsx','css','html','htm','svg','sh','sql','env','rst'].includes(ext))return 'text';
  return 'file';
 }

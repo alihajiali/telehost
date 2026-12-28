@@ -63,6 +63,25 @@ class TrashUpdate(BaseModel):
     trashed: bool
 
 
+class OfficeChange(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    path: str = Field(max_length=100)
+    id: str = Field(max_length=16)
+    text: str = Field(max_length=50_000)
+
+
+class OfficeCopy(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    changes: list[OfficeChange] = Field(min_length=1, max_length=500)
+
+
+class OfficeCreate(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    kind: Literal['word', 'sheet', 'slides']
+    bucket_id: UUID
+    prefix: str = Field(default='', max_length=698)
+
+
 class FolderCreate(BaseModel):
     prefix: str = Field(min_length=1, max_length=698)
 

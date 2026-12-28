@@ -5,6 +5,7 @@ from fastapi import HTTPException
 
 from app.api.objects import content, fetch_object
 from app.file_types import TEXT_PREVIEW_BYTES, preview_info
+from app.office import inspect_office, MAX_OFFICE_BYTES
 
 
 async def preview_context(request, obj, content_url):
@@ -20,6 +21,14 @@ async def preview_context(request, obj, content_url):
             target.close()
         result.update(text=data[:TEXT_PREVIEW_BYTES].decode('utf-8-sig', errors='replace'),
                       truncated=len(data) > TEXT_PREVIEW_BYTES)
+    if info['kind'] == 'office':
+        if obj.size > MAX_OFFICE_BYTES:
+            result['office_error'] = 'ویرایش سریع برای فایل‌های Office تا ۲۰ مگابایت در دسترس است.'
+        else:
+            target = await fetch_object(request, obj)
+            try: data = await asyncio.to_thread(target.read, MAX_OFFICE_BYTES + 1)
+            finally: target.close()
+            result.update(inspect_office(data, obj.filename))
     return result
 
 

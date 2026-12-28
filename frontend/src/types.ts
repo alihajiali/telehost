@@ -6,7 +6,7 @@ export interface DriveFolder { name:string; prefix:string; files:number; size:nu
 export interface Items { files:DriveFile[]; folders:DriveFolder[]; total:number; has_more:boolean; bucket:Bucket|null; crumbs:{name:string;prefix:string}[] }
 export interface Summary { files:number; volume:number; trash:number; buckets:number; pending_users:number; max_file_bytes:number }
 export interface Bootstrap { csrf:string; user:User|null; max_file_bytes:number; theme:string }
-export interface PreviewData { file:Pick<DriveFile,'id'|'filename'|'size'>; preview_kind:'image'|'audio'|'video'|'pdf'|'text'|null; content_url:string; text:string; truncated:boolean; download_url?:string|null }
+export interface PreviewData { file:Pick<DriveFile,'id'|'filename'|'size'>; preview_kind:'image'|'audio'|'video'|'pdf'|'text'|'office'|null; content_url:string; text:string; truncated:boolean; download_url?:string|null; office_kind?:'word'|'sheet'|'slides'; office_error?:string; sections?:{path:string;title:string;items:{id:string;text:string}[]}[] }
 export type View = 'home'|'drive'|'recent'|'starred'|'shared'|'trash'|'storage'|'search'|'analytics'|'users';
 export interface Entry { id:string; type:'file'|'folder'|'bucket'; file?:DriveFile; folder?:DriveFolder; bucket?:Bucket; name:string }
 export interface UploadJob { id:string; name:string; progress:number; status:'queued'|'uploading'|'processing'|'done'|'error'|'cancelled'; error?:string; xhr?:XMLHttpRequest }
