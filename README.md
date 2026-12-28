@@ -148,7 +148,7 @@ docker compose pull
 docker compose up -d
 ```
 
-آدرس عمومی سرویس در Compose روی `https://telehost.borna-dev.ir` تنظیم شده است. فرانت API و فایل‌ها را با مسیرهای نسبی از همین دامنه فراخوانی می‌کند؛ بنابراین نیازی به آدرس جداگانه API یا CORS نیست. reverse proxy باید کل مسیرهای این دامنه، از جمله `/api/`، `/assets/`، `/static/`، `/shared/` و `/public/` را به پورت منتشرشده Compose (`HTTP_PORT`، پیش‌فرض 8030) بفرستد.
+آدرس عمومی سرویس در Compose روی `https://drive.borna-dev.ir` تنظیم شده است. فرانت API و فایل‌ها را با مسیرهای نسبی از همین دامنه فراخوانی می‌کند؛ بنابراین نیازی به آدرس جداگانه API یا CORS نیست. DNS و گواهی TLS این زیردامنه باید فعال باشند. reverse proxy باید کل مسیرهای این دامنه، از جمله `/api/`، `/assets/`، `/static/`، `/shared/` و `/public/` را به پورت منتشرشده Compose (`HTTP_PORT`، پیش‌فرض 8030) بفرستد. لینک‌های قدیمی روی دامنهٔ قبلی تنها با نگه‌داشتن redirect آن دامنه کار می‌کنند. هنگام راه‌اندازی با دامنهٔ جدید، URL فایل‌های موجود در MySQL نیز به دامنهٔ جدید اصلاح می‌شود.
 
 فرانت و API هر دو از سرویس `app` روی همان پورت سرو می‌شوند. روی سرور Node.js، npm یا سرویس جداگانه فرانت لازم نیست؛ پیش از pull منتظر موفقیت مرحله Build and publish در GitHub Actions بمانید.
 
@@ -179,7 +179,7 @@ ACCESS_TOKEN_EXPIRE_MINUTES: "1440"
 ثبت‌نام عمومی؛ خروجی وضعیت `pending` دارد و هیچ توکنی صادر نمی‌شود:
 
 ```bash
-curl -X POST https://telehost.borna-dev.ir/api/v1/auth/register \
+curl -X POST https://drive.borna-dev.ir/api/v1/auth/register \
   -H 'Content-Type: application/json' \
   -d '{"username":"alice","password":"REPLACE_WITH_A_STRONG_PASSWORD"}'
 ```
@@ -187,7 +187,7 @@ curl -X POST https://telehost.borna-dev.ir/api/v1/auth/register \
 ورود ادمین یا کاربر تأییدشده با JSON ساده:
 
 ```bash
-curl -X POST https://telehost.borna-dev.ir/api/v1/auth/login \
+curl -X POST https://drive.borna-dev.ir/api/v1/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"username":"admin","password":"REPLACE_WITH_A_STRONG_PASSWORD"}'
 ```
@@ -197,14 +197,14 @@ curl -X POST https://telehost.borna-dev.ir/api/v1/auth/login \
 فهرست کاربران منتظر تأیید، فقط با توکن ادمین:
 
 ```bash
-curl 'https://telehost.borna-dev.ir/api/v1/admin/users?status=pending' \
+curl 'https://drive.borna-dev.ir/api/v1/admin/users?status=pending' \
   -H 'Authorization: Bearer ADMIN_ACCESS_TOKEN'
 ```
 
 تأیید کاربر:
 
 ```bash
-curl -X PATCH https://telehost.borna-dev.ir/api/v1/admin/users/USER_UUID/status \
+curl -X PATCH https://drive.borna-dev.ir/api/v1/admin/users/USER_UUID/status \
   -H 'Authorization: Bearer ADMIN_ACCESS_TOKEN' \
   -H 'Content-Type: application/json' \
   -d '{"status":"approved"}'

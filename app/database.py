@@ -57,6 +57,15 @@ async def initialize_database(config):
             await StoredObject.filter(owner_id=user.id, bucket_id=None).update(bucket_id=bucket.id)
 
     if mysql:
+        # Existing object URLs were persisted when the service used the old host.
+        # Rewrite only that exact origin; object IDs and paths remain unchanged.
+        old_origin = 'https://telehost.borna-dev.ir/'
+        new_origin = config.public_base_url.rstrip('/') + '/'
+        if new_origin == 'https://drive.borna-dev.ir/':
+            await connection.execute_query(
+                'UPDATE `objects` SET `download_url` = REPLACE(`download_url`, %s, %s) '
+                'WHERE `download_url` LIKE %s',
+                [old_origin, new_origin, old_origin + '%'])
         indexes = await connection.execute_query_dict('SHOW INDEX FROM `objects`')
         grouped = {}
         for row in indexes:
